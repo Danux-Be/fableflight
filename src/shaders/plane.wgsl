@@ -37,7 +37,8 @@ const P_PIT = 18u; const P_MESH = 19u; const P_WEBBING = 20u; const P_NONSLIP = 
 
 // The paint of the aircraft being flown (aircraft::Paint, e.g. the Hornet's
 // assets/fa18_paint.jpg): it seen from above, from below and from the left,
-// layers 0 to 2, and for some from the right, layer 3. PT.box: the rectangle
+// layers 0 to 2, and for some from the right, layer 3 (the A350's also its
+// body's own from the left and the right, 4 and 5: `a350_body_x`). PT.box: the rectangle
 // each picture covers, across (and up the side views) and fore and aft; how
 // far the pictures' edges are from the datum, ahead and below. PT.view.x: how
 // many pictures (0: it has no paint); .y: how much relief its lines stand
@@ -196,6 +197,8 @@ fn quad(a: vec2f, b: vec2f, c: vec2f, d: vec2f) -> array<vec2f, 5> { return arra
 fn window(p: vec3f) -> f32 {
   if (kind() == 1u) { return window747(p); }
   if (kind() == 10u) { return window_bonanza(p); }
+  // C-130: the flight deck's windows cut in the nose skin (c130::dims::window).
+  if (kind() == 11u) { return window_c130(p); }
   // (The Robin's canopy is a glass piece of its own, all of it clear.)
   if (kind() == 8u) { return -1.0; }
   // A fighter's canopy is blown glass: all of it is window.
@@ -204,6 +207,8 @@ fn window(p: vec3f) -> f32 {
   if (kind() == 6u) { return -1.0; }
   // (So are the G650's windshield, side windows and cabin windows: its skin has the openings cut in it.)
   if (kind() == 9u) { return -1.0; }
+  // (And the A350's and the A320's: their six flight deck windows and its cabin windows.)
+  if (kind() == 12u || kind() == 13u) { return -1.0; }
   let zy = vec2f(p.z, p.y);
   var d = sd_poly(zy, array<vec2f, 5>(vec2f(-1.72, 0.31), vec2f(-1.52, 0.07), vec2f(-1.03, 0.64), vec2f(-1.0, 0.80), vec2f(-1.75, 0.80)), 5) + 0.01;
   if (abs(p.x) > 0.3 && p.y < 0.6) {
@@ -219,9 +224,12 @@ fn window(p: vec3f) -> f32 {
 fn well(p: vec3f) -> f32 {
   if (kind() == 1u) { return well747(p); }
   if (kind() == 10u) { return well_bonanza(p); }
+  // C-130: the nose well and the main wells in the sponsons (c130::dims::well).
+  if (kind() == 11u) { return well_c130(p); }
   if (kind() == 8u) { return 1.0; }
   // (The G650's wells are cut into its exported skin.)
   if (kind() == 9u) { return 1.0; }
+  if (kind() == 12u || kind() == 13u) { return 1.0; }
   var d = 1.0;
   if (p.y < -0.40) {
     d = min(d, sd_poly(vec2f(p.z, p.x), quad(vec2f(-3.0, -0.135), vec2f(-1.915, -0.135), vec2f(-1.915, 0.135), vec2f(-3.0, 0.135)), 4) + 0.005);
@@ -241,6 +249,9 @@ fn inlet_dr400(L: vec3f) -> f32 {
 fn cut_here(L: vec3f, pt: u32) -> bool {
   // Nothing else is cut out of the Robin's skin: it simply stops under the canopy.
   if (kind() == 8u) { return pt == P_COWL && inlet_dr400(L) < 0.0; }
+  // C-130: as the default below: the skin (fuselage and sponsons, pat FUSE) and
+  // the lining are cut by window_c130 and the skin by well_c130; its nacelles
+  // use pat NACELLE, which is not cut.
   // The 747's wing gear passes through the lower wing skin as well.
   let wing_well = kind() == 1u && pt == P_WING && well(L) < 0.0;
   return wing_well || ((pt == P_FUSE || pt == P_COWL || pt == P_LINING) && (window(L) < 0.0 || (pt != P_LINING && well(L) < 0.0)));
@@ -283,7 +294,7 @@ fn baggage_door(L: vec3f) -> f32 {
 // Keep dynamically indexed font data in a uniform. Inlining the tables at
 // every label can exhaust the Asahi shader compiler's register allocator.
 struct StrokeFont {
-  segments: array<vec4f, 237>,
+  segments: array<vec4f, 246>,
   starts: array<vec4u, 14>,
   strings: array<vec4u, STRING_COUNT>,
 };
@@ -340,6 +351,8 @@ fn livery(L: vec3f, aa: f32, pt: u32) -> vec3f {
   if (kind() == 1u) { return livery747(L, aa, pt); }
   if (kind() == 8u) { return livery_dr400(L, aa, pt); }
   if (kind() == 10u) { return livery_bonanza(L, aa, pt); }
+  // C-130: its own scheme (livery_c130).
+  if (kind() == 11u) { return livery_c130(L, aa, pt); }
   // The Cessna: white, and the scheme picked for it (PT.a: main colour, w 1
   // if painted; PT.b: the pinstripe).
   var c = WHITE_PAINT;
@@ -425,8 +438,8 @@ fn walkway_dr400(Lb: vec3f, aa: f32) -> f32 {
   let L = Lb - vec3f(0.0, 0.0, 0.55);
   let ax = abs(L.x);
   let xc = (L.z + 1.0) / 1.71;
-  if (ax < 0.56 || ax > 1.0 || xc < 0.05 || xc > 0.75 || L.y < -0.66 - 0.0895 * xc) { return 0.0; }
-  let e = min(min(ax - 0.585, 0.975 - ax), min(xc - 0.08, 0.72 - xc) * 1.71);
+  if (ax < 0.59 || ax > 1.03 || xc < 0.05 || xc > 0.75 || L.y < -0.66 - 0.0895 * xc) { return 0.0; }
+  let e = min(min(ax - 0.615, 1.005 - ax), min(xc - 0.08, 0.72 - xc) * 1.71);
   return smoothstep(-aa, aa, e);
 }
 fn livery_dr400(Lb: vec3f, aa: f32, pt: u32) -> vec3f {
@@ -448,7 +461,7 @@ fn livery_dr400(Lb: vec3f, aa: f32, pt: u32) -> vec3f {
       return mix(c, mix(vec3f(0.022, 0.022, 0.024), vec3f(0.055, 0.052, 0.05), worn), wk);
     }
   }
-  let fin = ax < 0.12 && L.y > 0.12 && L.z > 3.1;
+  let fin = ax < 0.12 && L.y > 0.12 && L.z > 2.6;
   if (!fin && ax < 0.6 && L.y < 0.5 && L.y > -0.5 && L.z > -2.42 && L.z < 4.4) {
     let zz = max(L.z - 0.9, 0.0);
     let yc = -0.07 + zz * 0.025;
@@ -460,12 +473,12 @@ fn livery_dr400(Lb: vec3f, aa: f32, pt: u32) -> vec3f {
     c = mix(c, pin_c, red);
   }
   if (fin) {
-    let edge = 0.78 - (L.z - 3.6) * 0.25;
+    let edge = 0.72 - (L.z - 3.5) * 0.25;
     c = mix(c, line_c, smoothstep(edge - aa, edge + aa, L.y));
     c = mix(c, pin_c, smoothstep(aa, -aa, abs(L.y - (edge - 0.05)) - 0.012));
   }
   if (ax > 4.12 && L.y > -0.2) { c = tip_c; }
-  if (ax > 1.45 && L.z > 3.4 && abs(L.y - 0.06) < 0.15) { c = line_c; }
+  if (ax > 1.45 && L.z > 2.7 && abs(L.y) < 0.15) { c = line_c; }
   if (L.z < -2.41) { c = tip_c; }
   return c;
 }
@@ -480,6 +493,8 @@ fn weather(L: vec3f, N: vec3f, base: vec3f) -> vec4f {
   if (kind() == 1u) { return weather747(L, N, c, belly, n); }
   if (kind() == 8u) { return weather_dr400(L, N, c, belly); }
   if (kind() == 10u) { return weather_bonanza(L, N, c, belly); }
+  // C-130: exhaust soot under the wings, oil, hydraulic grime (weather_c130; not the Cessna's).
+  if (kind() == 11u) { return weather_c130(L, N, c, belly, n); }
   // Soot from the exhaust stack streaking back along the belly.
   let d = L.z + 2.1;
   if (d > 0.0 && L.y < -0.2) {
@@ -694,7 +709,6 @@ fn relief_dr400(pt: u32, uv: vec2f, L: vec3f, px: f32) -> vec3f {
 // Height (m), seam dirt, rivet coverage, for the surface pattern.
 // constant tables live in constant memory, not copied per pixel.
 const FUSE_STATIONS = array<f32, 8>(-1.98, 0.92, 1.52, 2.12, 2.72, 3.32, 3.92, 4.40);
-const WIN747_BAYS = array<vec4f, 2>(vec4f(5.30, 5.86, 0.30, 0.55), vec4f(5.98, 6.40, 0.36, 0.55));
 const LAPS747 = array<f32, 4>(1.7, 3.6, 5.6, 7.7);
 const CHORDS747 = array<f32, 5>(0.44, 1.36, 2.48, 4.94, 6.06);
 fn relief(pt: u32, uv: vec2f, L: vec3f, Nl: vec3f, px: f32) -> vec3f {
@@ -704,6 +718,8 @@ fn relief(pt: u32, uv: vec2f, L: vec3f, Nl: vec3f, px: f32) -> vec3f {
   if (kind() == 8u && pt <= 6u) { return relief_dr400(pt, uv, L, px); }
   // The Bonanza: flush-riveted aluminium (its cabin keeps the shared patterns below).
   if (kind() == 10u && pt <= 6u) { return relief_bonanza(pt, uv, L, Nl, px); }
+  // C-130: its own panel lines and rivets (relief_c130; not the Cessna's).
+  if (kind() == 11u && (pt <= 6u || pt == P_NACELLE)) { return relief_c130(pt, L, Nl, px); }
   var h = 0.0;
   var dirt = 0.0;
   var rv = 0.0;
@@ -926,8 +942,320 @@ fn card_code(k: i32) -> vec2u {
   return num_code(ki * 3u);
 }
 
+// The C-130's gauge markings, copies of the flight model's figures (the test
+// `gauges_follow_the_flight_model` in aircraft/c130/deck.rs checks them):
+// C130G_VNE_KT is c130::flight::VNE_KT (the airspeed's red line); C130G_IDLE
+// the engine's ground idle (`Fan::idle`, the fraction of 100% RPM it idles
+// at); C130G_TRIM the elevator tab indicator's span of the pitch trim (an
+// angle of attack, rad): zero tab where the reference mass is trimmed at the
+// cruise speed at sea level, the auto-trim's lower clamp and `alpha_trim`.
+const C130G_VNE_KT = 320.0;
+const C130G_IDLE = 0.72;
+const C130G_TRIM = vec3f(0.0197, -0.05, 0.22);
+// The C-130H's four T56s, as the one simulated engine (`Engine::Fan`, its
+// propellers at 72% at ground idle) shows them (aircraft/c130/deck.rs,
+// "Instruments"): torque (in-lb), percent RPM, running (0/1, from the fuel
+// flow), and the power setting 0..1 above idle. RPM is the simulated speed
+// itself: 72% at ground idle (the real low-speed ground idle is 69-75.5%)
+// rising with the power lever to 100% (the real engine runs at 100% in
+// flight and changes blade angle instead: not simulated); torque carries the
+// power, to 19,600 in-lb at take-off.
+fn c130_eng() -> vec4f {
+  let n1 = O.params[2].x;
+  let run = step(1.0, O.params[2].z);
+  let x = sat((n1 - C130G_IDLE) / (1.0 - C130G_IDLE));
+  let rpm = 100.0 * n1;
+  let tq = select(-900.0 * sat(n1 / (0.5 * C130G_IDLE)), 700.0 + 18900.0 * x, run > 0.5);
+  return vec4f(tq, rpm, run, x);
+}
+// The C-130's radar altimeter dial, as on the HC-130H's (photograph "USCG
+// Lockheed HC-130H 1704 cockpit 3"): 0 at the top, linear to 500 ft at the
+// bottom, then logarithmic: 1,000 ft at about 8 o'clock, 2,500 ft at about
+// 10 o'clock (77 deg per e-fold, fitted to the photograph's 10/15/20/25).
+fn c130_ra_ang(ft: f32) -> f32 {
+  if (ft <= 500.0) { return rad(180.0) * ft / 500.0; }
+  return rad(180.0) + rad(77.0) * log(ft / 500.0);
+}
+fn c130_ra_ft(a: f32) -> f32 {
+  if (a <= rad(180.0)) { return 500.0 * a / rad(180.0); }
+  return 500.0 * exp((a - rad(180.0)) / rad(77.0));
+}
+// The small vernier dial on the C-130H's torquemeter, tachometer and TIT
+// indicator (photograph "USCG Lockheed HC-130H 1704 cockpit 3"): a ring of
+// ten graduations round centre c, radius r, its pointer one turn per main
+// dial step (`turns`, the fraction of a turn). Ink.
+fn c130_sub(uv: vec2f, c: vec2f, r: f32, turns: f32, px: f32) -> f32 {
+  let p = uv - c;
+  let d = length(p);
+  let ring = 1.0 - smoothstep(0.0, px, abs(d - r) - 0.008);
+  let th = ang_of(p);
+  let k = round(th / rad(36.0)) * rad(36.0);
+  let tk = (1.0 - smoothstep(0.0, px, abs(wrapa(th - k)) * d - 0.008)) * smoothstep(r * 0.62 - px, r * 0.62 + px, d) * step(d, r);
+  return max(max(ring, tk), needle(p, turns * 6.2831853, r * 0.85, 0.016, 0.0, px));
+}
+// The C-130H's fuel flow dial (lb/h x 1000) is not linear (same photograph):
+// 1 at about 2 o'clock, 2 at 5, 3 at 7, then 4 to 10 crowded up the left to
+// 10 o'clock. Angle (clockwise from the top) of a reading, and its inverse.
+fn c130_ff_ang(k: f32) -> f32 {
+  if (k <= 1.0) { return rad(60.0) * k; }
+  if (k <= 3.0) { return rad(60.0) + rad(75.0) * (k - 1.0); }
+  return rad(210.0) + rad(90.0) * min(k - 3.0, 7.0) / 7.0;
+}
+fn c130_ff_val(a: f32) -> f32 {
+  if (a <= rad(60.0)) { return a / rad(60.0); }
+  if (a <= rad(210.0)) { return 1.0 + (a - rad(60.0)) / rad(75.0); }
+  return 3.0 + (a - rad(210.0)) / rad(90.0) * 7.0;
+}
+
 // The face of an instrument: rgb albedo, a = how much of it is luminous paint.
+// ---------------------------------------------------------------- the Blackbird's own dials
+
+// (aircraft/sr71/pit/front.rs, gauge ids 80 to 99.) The readings are the
+// instruments' (game/scene.rs): P0 airspeed, altitude, climb, heading; P1
+// pitch, bank; P2 engine speed, EGT, fuel flow, fuel; P3 Mach, groundspeed.
+
+// The standard atmosphere's pressure ratio at a pressure altitude in feet.
+fn sr71_delta(ft: f32) -> f32 {
+  let h = ft * 0.3048;
+  if (h < 11000.0) { return pow(max(1.0 - 2.25577e-5 * h, 0.01), 5.25588); }
+  return 0.22336 * exp(-(h - 11000.0) / 6341.6);
+}
+// Graduations and the nearest number round a dial.
+fn sr71_scale(q: vec2f, px: f32, a0: f32, a1: f32, vmin: f32, vmax: f32, tn: f32, tper: f32, ln: f32, lfirst: f32, lstep: f32, ldiv: f32, lr: f32, lh: f32) -> f32 {
+  var ink = ticks(q, a0, a1, tn, tper, px);
+  if (ln > 0.0) {
+    let ang = unwrap(ang_of(q), min(a0, a1) - 0.3);
+    let x = vmin + (ang - a0) / (a1 - a0) * (vmax - vmin);
+    let k = clamp(round((x - lfirst) / lstep), 0.0, ln - 1.0);
+    let v = lfirst + k * lstep;
+    let a = a0 + (v - vmin) / (vmax - vmin) * (a1 - a0);
+    let nc = num_code(u32(round(abs(v) / ldiv)));
+    ink = max(ink, label_code(q, vec2f(sin(a), cos(a)) * lr, nc.x, nc.y, lh, px));
+  }
+  return ink;
+}
+// `n` figures of v, zero-padded, as label_code packs them (the first in the low nibble).
+fn sr71_figures(v: u32, n: u32) -> u32 {
+  var code = 0u;
+  var x = v;
+  for (var i = 0u; i < n; i++) {
+    code = code | ((x % 10u) << (4u * (n - 1u - i)));
+    x = x / 10u;
+  }
+  return code;
+}
+// A counter in its black window: (inside the window, the figures' ink).
+fn sr71_counter(uv: vec2f, c: vec2f, w: vec2f, code: u32, n: u32, h: f32, px: f32) -> vec2f {
+  let b = abs(uv - c) - w;
+  let inside = 1.0 - smoothstep(-px, px, max(b.x, b.y));
+  return vec2f(inside, label_code(uv, c, code, n, h, px) * inside);
+}
+// Mach as d.dd for label_code (glyph 14 the point).
+fn sr71_mach_code(mach: f32) -> u32 {
+  let m = u32(round(clamp(mach, 0.0, 9.99) * 100.0));
+  return (m / 100u % 10u) | (14u << 4u) | ((m / 10u % 10u) << 8u) | ((m % 10u) << 12u);
+}
+
+fn sr71_gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
+  let P0 = O.params[0];
+  let P1 = O.params[1];
+  let P2 = O.params[2];
+  let P3 = O.params[3];
+  let r = length(uv);
+  let mach = P3.x;
+  // (the engines' pumps: pressure once they turn)
+  let run = smoothstep(0.15, 0.55, P2.x);
+  var bg = vec3f(0.012, 0.012, 0.013);
+  var ink = 0.0;   // white lettering and marks
+  var dk = 0.0;    // black lettering on a light face
+  var ndl = 0.0;   // the needles
+  var col = vec3f(0.0);
+  var cov = 0.0;
+  var hub = true;
+  var round_face = true;
+  let green = vec3f(0.05, 0.4, 0.08);
+  let red = vec3f(0.6, 0.02, 0.01);
+  let orange = vec3f(0.85, 0.45, 0.05);
+  switch id {
+    case 80u: { // triple display indicator: KEAS, pressure altitude, Mach, on counters (uv.x to 0.68)
+      round_face = false; hub = false;
+      bg = vec3f(0.035, 0.035, 0.037);
+      let keas = 661.47 * mach * sqrt(sr71_delta(P0.y));
+      let w1 = sr71_counter(uv, vec2f(0.0, 0.66), vec2f(0.33, 0.13), sr71_figures(u32(round(clamp(keas, 0.0, 999.0))), 3u), 3u, 0.17, px);
+      let w2 = sr71_counter(uv, vec2f(0.0, 0.10), vec2f(0.40, 0.13), sr71_figures(u32(round(clamp(P0.y, 0.0, 99990.0) / 10.0)) * 10u, 5u), 5u, 0.17, px);
+      let w3 = sr71_counter(uv, vec2f(0.0, -0.46), vec2f(0.33, 0.13), sr71_mach_code(mach), 4u, 0.17, px);
+      bg = mix(bg, vec3f(0.004), max(max(w1.x, w2.x), w3.x));
+      ink = max(max(w1.y, w2.y), w3.y);
+      ink = max(ink, str_at(uv, vec2f(0.0, 0.43), S_EAS_KNOTS, 0.10, px, 0.0));
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.13), S_ALTITUDE_FT, 0.10, px, 0.0));
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.69), S_MACH, 0.10, px, 0.0));
+    }
+    case 81u: { // compressor inlet pressure, psia: the free stream's total pressure, less the inlet's losses past Mach 1 [est]
+      let rec = 1.0 - 0.07 * pow(max(mach - 1.0, 0.0), 1.3);
+      let pt = 14.696 * sr71_delta(P0.y) * pow(1.0 + 0.2 * mach * mach, 3.5) * rec;
+      ink = sr71_scale(uv, px, rad(-135.0), rad(135.0), 0.0, 30.0, 30.0, 5.0, 7.0, 0.0, 5.0, 1.0, 0.6, 0.17);
+      ndl = needle(uv, dial(pt, 0.0, 30.0, rad(-135.0), rad(135.0)), 0.86, 0.04, 0.18, px);
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.36), S_PSIA, 0.13, px, 0.0));
+      ink = max(ink, str_at(uv, vec2f(0.0, 0.30), S_CIP, 0.13, px, 0.0));
+    }
+    case 82u: { // forward bypass doors, percent open: shut subsonic, opening past Mach 1.4 to hold the shock [est]
+      let v = 35.0 * smoothstep(1.4, 2.2, mach);
+      ink = sr71_scale(uv, px, rad(-120.0), rad(120.0), 0.0, 100.0, 10.0, 2.0, 6.0, 0.0, 20.0, 1.0, 0.58, 0.16);
+      ndl = needle(uv, dial(v, 0.0, 100.0, rad(-120.0), rad(120.0)), 0.86, 0.045, 0.18, px);
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.40), S_OPEN, 0.14, px, 0.0));
+    }
+    case 83u: { // angle of attack, degrees, on a vertical scale (uv.x to 0.46): pitch less the flight path [est, wings level]
+      round_face = false; hub = false;
+      let gamma = atan2(P0.z / 101.27, max(P3.y, 1.0)) * 57.29578;
+      let alpha = clamp(P1.x - gamma, -5.0, 25.0);
+      let at = -0.80 + (alpha + 5.0) / 30.0 * 1.6;
+      let deg = (uv.y + 0.80) / 1.6 * 30.0 - 5.0;
+      let k = round(deg);
+      let major = abs(k - round(k / 5.0) * 5.0) < 0.5;
+      let d = abs(uv.y - (-0.80 + (k + 5.0) / 30.0 * 1.6));
+      let len = select(0.10, 0.22, major);
+      ink = (1.0 - smoothstep(0.008, 0.008 + px, d)) * step(0.10, uv.x) * step(uv.x, 0.10 + len) * step(abs(uv.y), 0.82);
+      let kn = clamp(round(deg / 5.0), 0.0, 4.0) * 5.0;
+      let nc = num_code(u32(kn));
+      ink = max(ink, label_code(uv, vec2f(-0.14, -0.80 + (kn + 5.0) / 30.0 * 1.6), nc.x, nc.y, 0.14, px));
+      // the pusher's red band, past 12 degrees
+      let band = step(-0.80 + 17.0 / 30.0 * 1.6, uv.y) * step(uv.y, 0.82) * step(0.34, uv.x) * step(uv.x, 0.42);
+      col = red * band;
+      cov = band;
+      // the pointer: a white wedge from the left edge
+      ndl = step(abs(uv.y - at), (uv.x + 0.42) * 0.35) * step(-0.42, uv.x) * step(uv.x, -0.26);
+    }
+    case 84u: { // climb and dive indicator: a drum turning with the pitch, CLIMB light above, DIVE black below
+      hub = false;
+      let hz = -P1.x * 0.03;
+      let up = smoothstep(hz - px, hz + px, uv.y);
+      bg = mix(vec3f(0.03), vec3f(0.55, 0.55, 0.52), up);
+      let deg = (uv.y - hz) / 0.03;
+      let k = round(deg / 5.0) * 5.0;
+      let d = abs(uv.y - hz - k * 0.03);
+      let w = select(0.12, 0.24, abs(k - round(k / 10.0) * 10.0) < 0.5);
+      let mark = (1.0 - smoothstep(0.009, 0.009 + px, d)) * step(abs(uv.x), w) * step(2.5, abs(k)) * step(0.5, abs(abs(k) - 15.0)) * step(0.5, abs(abs(k) - 20.0));
+      let line = 1.0 - smoothstep(0.0, px * 1.5, abs(uv.y - hz) - 0.012);
+      let k10 = round(deg / 10.0) * 10.0;
+      let nc = num_code(u32(abs(k10) / 10.0));
+      let num = label_code(uv, vec2f(0.40, hz + k10 * 0.03), nc.x, nc.y, 0.12, px) * step(5.0, abs(k10));
+      let words = str_at(uv, vec2f(0.0, hz + 0.525), S_CLIMB, 0.12, px, 0.0) + str_at(uv, vec2f(0.0, hz - 0.525), S_DIVE, 0.12, px, 0.0);
+      let all = max(max(mark, num), max(line, sat(words)));
+      dk = all * up;
+      ink = all * (1.0 - up);
+      // the fixed aircraft: a W across the middle and a dot, orange
+      let wing = (1.0 - smoothstep(0.0, px, abs(uv.y + abs(uv.x) * 0.25 - 0.02) - 0.018)) * step(abs(uv.x), 0.36) * step(0.06, abs(uv.x));
+      let dot = 1.0 - smoothstep(0.03, 0.03 + px, r);
+      col = orange * max(wing, dot);
+      cov = max(wing, dot);
+    }
+    case 85u: { // accelerometer, g: not simulated, the needle at 1 g
+      ink = sr71_scale(uv, px, rad(-135.0), rad(135.0), -2.0, 4.0, 12.0, 2.0, 7.0, -2.0, 1.0, 1.0, 0.6, 0.17);
+      ndl = needle(uv, dial(1.0, -2.0, 4.0, rad(-135.0), rad(135.0)), 0.86, 0.04, 0.18, px);
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.36), S_G_UNITS, 0.12, px, 0.0));
+    }
+    case 86u: { // oil pressure, psi [est: about 45 running]
+      ink = sr71_scale(uv, px, rad(-135.0), rad(135.0), 0.0, 100.0, 20.0, 5.0, 6.0, 0.0, 20.0, 1.0, 0.6, 0.17);
+      cov = arc(uv, dial(35.0, 0.0, 100.0, rad(-135.0), rad(135.0)), dial(55.0, 0.0, 100.0, rad(-135.0), rad(135.0)), 0.88, 0.95, px);
+      col = green * cov;
+      ndl = needle(uv, dial(45.0 * run, 0.0, 100.0, rad(-135.0), rad(135.0)), 0.86, 0.04, 0.18, px);
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.38), S_PSI, 0.13, px, 0.0));
+    }
+    case 87u: { // hydraulic pressure, psi x 1000: 3,000 psi systems
+      ink = sr71_scale(uv, px, rad(-135.0), rad(135.0), 0.0, 5.0, 10.0, 2.0, 6.0, 0.0, 1.0, 1.0, 0.6, 0.17);
+      cov = arc(uv, dial(2.8, 0.0, 5.0, rad(-135.0), rad(135.0)), dial(3.3, 0.0, 5.0, rad(-135.0), rad(135.0)), 0.88, 0.95, px);
+      col = green * cov;
+      ndl = needle(uv, dial(3.05 * run, 0.0, 5.0, rad(-135.0), rad(135.0)), 0.86, 0.04, 0.18, px);
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.38), S_PSI_X_1000, 0.11, px, 0.0));
+    }
+    case 88u: { // centre of gravity, percent of the mean chord: the fuel sequencing's schedule (sr71 RIG.cg_mach)
+      let cg = select(select(mix(23.5, 25.0, sat((mach - 2.0) / 1.2)), mix(16.7, 23.5, sat((mach - 0.9) / 1.1)), mach < 2.0), 16.7, mach < 0.9);
+      ink = sr71_scale(uv, px, rad(-120.0), rad(120.0), 16.0, 28.0, 12.0, 2.0, 7.0, 16.0, 2.0, 1.0, 0.58, 0.16);
+      ndl = needle(uv, dial(cg, 16.0, 28.0, rad(-120.0), rad(120.0)), 0.86, 0.045, 0.18, px);
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.40), S_PCT_MAC, 0.13, px, 0.0));
+    }
+    case 89u: { // liquid nitrogen, liters: not simulated
+      ink = sr71_scale(uv, px, rad(-120.0), rad(120.0), 0.0, 100.0, 10.0, 2.0, 6.0, 0.0, 20.0, 1.0, 0.58, 0.16);
+      ndl = needle(uv, dial(78.0, 0.0, 100.0, rad(-120.0), rad(120.0)), 0.86, 0.045, 0.18, px);
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.40), S_LITERS, 0.13, px, 0.0));
+    }
+    case 90u: { // temperature, deg F (the cockpit's, by the selector): not simulated
+      ink = sr71_scale(uv, px, rad(-135.0), rad(135.0), 40.0, 160.0, 12.0, 2.0, 7.0, 40.0, 20.0, 1.0, 0.6, 0.16);
+      ndl = needle(uv, dial(72.0, 40.0, 160.0, rad(-135.0), rad(135.0)), 0.86, 0.04, 0.18, px);
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.38), S_DEGF, 0.14, px, 0.0));
+    }
+    case 91u: { // the fuel tanks' nitrogen pressure, psi: not simulated
+      ink = sr71_scale(uv, px, rad(-120.0), rad(120.0), -2.0, 8.0, 10.0, 2.0, 6.0, -2.0, 2.0, 1.0, 0.58, 0.16);
+      ndl = needle(uv, dial(1.5, -2.0, 8.0, rad(-120.0), rad(120.0)), 0.86, 0.045, 0.18, px);
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.40), S_PSI, 0.13, px, 0.0));
+    }
+    case 92u: { // a trim position indicator, centred: not simulated
+      ink = ticks(uv, rad(-60.0), rad(60.0), 6.0, 3.0, px);
+      ndl = needle(uv, 0.0, 0.86, 0.05, 0.18, px);
+    }
+    case 93u: { // Mach and airspeed: the needle on knots (hundreds round the dial), Mach on a counter
+      ink = sr71_scale(uv, px, rad(-150.0), rad(150.0), 0.0, 600.0, 60.0, 5.0, 7.0, 0.0, 100.0, 100.0, 0.62, 0.17);
+      ndl = needle(uv, dial(P0.x, 0.0, 600.0, rad(-150.0), rad(150.0)), 0.86, 0.035, 0.18, px);
+      let w = sr71_counter(uv, vec2f(0.0, -0.38), vec2f(0.24, 0.10), sr71_mach_code(mach), 4u, 0.13, px);
+      bg = mix(bg, vec3f(0.004), w.x);
+      ink = max(ink, w.y * (1.0 - ndl));
+      ink = max(ink, str_at(uv, vec2f(0.0, -0.18), S_MACH, 0.11, px, 0.0));
+      ink = max(ink, str_at(uv, vec2f(0.0, 0.26), S_KNOTS_IAS, 0.10, px, 0.0));
+    }
+    case 94u: { // flight director's attitude sphere: light grey above, black below, CLIMB and DIVE written on it
+      hub = false;
+      let roll = rad(P1.y);
+      let qq = rot2(uv, roll);
+      let hz = -P1.x * 0.022;
+      if (r < 0.80) {
+        let up = smoothstep(hz - px, hz + px, qq.y);
+        bg = mix(vec3f(0.025), vec3f(0.62, 0.62, 0.60), up);
+        let deg = (qq.y - hz) / 0.022;
+        let k = round(deg / 5.0) * 5.0;
+        let w = select(0.10, 0.22, abs(k - round(k / 10.0) * 10.0) < 0.5);
+        let mark = (1.0 - smoothstep(0.0, px, abs(qq.y - hz - k * 0.022) - 0.007)) * step(abs(qq.x), w) * step(2.5, abs(k)) * step(0.5, abs(abs(k) - 15.0)) * step(0.5, abs(abs(k) - 20.0));
+        let line = 1.0 - smoothstep(0.0, px * 1.5, abs(qq.y - hz) - 0.010);
+        let words = str_at(qq, vec2f(0.0, hz + 0.385), S_CLIMB, 0.12, px, 0.0) + str_at(qq, vec2f(0.0, hz - 0.385), S_DIVE, 0.12, px, 0.0);
+        let all = max(max(mark, line), sat(words));
+        dk = all * up;
+        ink = all * (1.0 - up);
+      } else {
+        // the bank scale on the case's ring: 10, 20, 30, 60, 90; the pointer turns with the sphere
+        bg = vec3f(0.02);
+        let a = abs(ang_of(uv)) * 57.29578;
+        let mk = select(select(round(a / 10.0) * 10.0, 60.0, a >= 45.0 && a < 75.0), 90.0, a >= 75.0);
+        let dd = abs(a - mk) * 0.017453 * r;
+        ink = (1.0 - smoothstep(0.012, 0.012 + px, dd)) * step(0.86, r) * step(mk, 90.5) * select(0.0, 1.0, mk <= 30.0 || mk == 60.0 || mk == 90.0);
+        let tri = step(abs(qq.x), (qq.y - 0.80) * 0.45) * step(0.80, qq.y) * step(qq.y, 0.90);
+        col = orange * tri;
+        cov = tri;
+      }
+      // the fixed aircraft: orange wings and a dot
+      let wing = (1.0 - smoothstep(0.0, px, abs(uv.y) - 0.020)) * step(0.14, abs(uv.x)) * step(abs(uv.x), 0.46);
+      let dot = 1.0 - smoothstep(0.035, 0.035 + px, r);
+      let ac = max(wing, dot);
+      col = mix(col, orange, ac);
+      cov = max(cov, ac);
+    }
+    default: {}
+  }
+  if (hub && round_face) {
+    let hb = 1.0 - smoothstep(0.075 - px, 0.075 + px, r);
+    ndl = ndl * (1.0 - hb);
+    col = mix(col, vec3f(0.02), hb);
+    cov = max(cov, hb);
+  }
+  var c = mix(bg, col / max(cov, 1e-3), sat(cov));
+  c = mix(c, vec3f(0.78, 0.78, 0.74), ink * (1.0 - cov * 0.5));
+  c = mix(c, vec3f(0.015), dk * (1.0 - cov));
+  c = mix(c, vec3f(0.82, 0.82, 0.78), ndl);
+  if (round_face) { c *= 1.0 - 0.6 * smoothstep(0.8, 1.0, r) * step(r, 1.01); }
+  return vec4f(c, max(ink, ndl) * 0.8 + cov * 0.2);
+}
+
 fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
+  // (The Blackbird's own faces: sr71_gauge.)
+  if (id >= 80u && id < 100u) { return sr71_gauge(id, uv, px); }
   if (id == 31u || id == 32u) {
     let value = select(G.cockpit[2].y, O.params[4].w / 30.0, id == 32u);
     let notch = clamp(round((0.85-uv.y)/1.7*3.0),0.0,3.0);
@@ -965,7 +1293,11 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
   // One more piece of lettering: point in its frame, centre, code, glyphs, height.
   var tp = uv; var tc = vec2f(9.0); var tcode = 0u; var tlen = 0u; var th = 0.1;
   var hub = true;
+  // (The C-130's dials print their name and units: strings from b747::deck::STRINGS, 0 none.)
+  var title = 0u; var tpos = vec2f(0.0, -0.32); var units = 0u; var upos = vec2f(0.0, 0.34); var tsz = 0.13;
   let green = vec3f(0.05, 0.4, 0.08);
+  // The lettering's and the needles' colour (the C-130's fuel and oil dials are printed in yellow).
+  var ink_c = vec3f(0.78, 0.78, 0.74); var ndl_c = vec3f(0.82, 0.82, 0.78);
   switch id {
     case 0u: { // airspeed
       a0 = 0.0; a1 = rad(330.0); vmax = 200.0; tn = 40.0; tper = 4.0;
@@ -976,6 +1308,12 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       arcs[2] = vec4f(45.0, 85.0, 0.79, 0.85); arc_col[2] = vec3f(0.6);
       redline = 163.0;
       nd[0] = vec4f(dial(P0.x, 0.0, 200.0, a0, a1), 0.86, 0.035, 0.18); nn = 1;
+      if (kind() == 0u) {
+        // The 172RG's own markings, KIAS (1981 POH figure 2-2): white 42-100,
+        // green 50-145, yellow 145-164, the red line at 164.
+        arcs[0] = vec4f(50.0, 145.0, 0.86, 0.95); arcs[1] = vec4f(145.0, 164.0, 0.86, 0.95); arcs[2] = vec4f(42.0, 100.0, 0.79, 0.85);
+        redline = 164.0;
+      }
       if (kind() == 1u) {
         // The 747's standby airspeed: 60 to 450 kt, no arcs, the barber pole at Vmo.
         a0 = rad(10.0); vmin = 60.0; vmax = 450.0; tn = 39.0; tper = 3.0;
@@ -1000,6 +1338,26 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
         redline = -1e9;
         nd[0] = vec4f(dial(P0.x, vmin, vmax, a0, a1), 0.86, 0.035, 0.18);
       }
+      if (kind() == 11u) {
+        // The C-130's: 40 to 360 kt, the red line at the flight model's maximum
+        // speed (C130G_VNE_KT, c130::flight::VNE_KT). No coloured arcs: the H's
+        // military airspeed indicator has none (so no flap arc either).
+        a0 = rad(10.0); vmin = 40.0; vmax = 360.0; tn = 32.0; tper = 5.0;
+        ln = 7.0; lfirst = 50.0; lstep = 50.0; ldiv = 1.0; lh = 0.14;
+        arcs[0] = vec4f(0.0); arcs[1] = vec4f(0.0); arcs[2] = vec4f(0.0);
+        redline = C130G_VNE_KT;
+        nd[0] = vec4f(dial(P0.x, vmin, vmax, a0, a1), 0.86, 0.035, 0.18);
+        title = S_KNOTS; tpos = vec2f(0.0, 0.3); tsz = 0.11;
+      }
+      if (kind() == 8u) {
+        // The DR400/180's, in km/h (flight manual p. 2.03): white 95-170
+        // (Vso-Vfe), green 105-260 (Vs1-Vno), yellow 260-308, red line 308 (Vne).
+        vmax = 320.0; tn = 32.0; tper = 5.0;
+        ln = 6.0; lfirst = 50.0; lstep = 50.0; ldiv = 1.0; lh = 0.14;
+        arcs[0] = vec4f(105.0, 260.0, 0.86, 0.95); arcs[1] = vec4f(260.0, 308.0, 0.86, 0.95); arcs[2] = vec4f(95.0, 170.0, 0.79, 0.85);
+        redline = 308.0;
+        nd[0] = vec4f(dial(P0.x * 1.852, 0.0, 320.0, a0, a1), 0.86, 0.035, 0.18);
+      }
     }
     case 2u: { // altimeter: hundreds, thousands, ten thousands, pressure window
       a0 = 0.0; a1 = rad(360.0); vmax = 10.0; tn = 50.0; tper = 5.0;
@@ -1019,7 +1377,7 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       a0 = rad(-260.0); a1 = rad(80.0); vmin = -2000.0; vmax = 2000.0; tn = 40.0; tper = 5.0;
       ln = 9.0; lfirst = -2000.0; lstep = 500.0; ldiv = 100.0;
       nd[0] = vec4f(dial(P0.z, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); nn = 1;
-      if (fighter() || kind() == 6u) {
+      if (fighter() || kind() == 6u || kind() == 11u) {
         vmin = -6000.0; vmax = 6000.0; lfirst = -6000.0; lstep = 2000.0; ln = 7.0; ldiv = 1000.0; tn = 24.0; tper = 4.0;
         nd[0] = vec4f(dial(P0.z, vmin, vmax, a0, a1), 0.86, 0.035, 0.18);
       }
@@ -1030,13 +1388,21 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       arcs[0] = vec4f(2.0, 3.2, 0.88, 0.95); arc_col[0] = vec3f(0.05, 0.4, 0.08);
       nd[0] = vec4f(dial(3.0, vmin, vmax, a0, a1), 0.84, 0.045, 0.15); nn = 1;
     }
-    // The Phantom's engine instruments (aircraft/f4): a jet's readings, see main.rs `instruments`.
+    // The Phantom's engine instruments (aircraft/f4): a jet's readings, see game/scene.rs `instruments`.
     case 22u: { // engine speed, percent
       a0 = rad(-135.0); a1 = rad(135.0); vmax = 110.0; tn = 22.0; tper = 2.0;
       ln = 6.0; lfirst = 0.0; lstep = 20.0; ldiv = 10.0; lr = 0.60; lh = 0.17;
       arcs[0] = vec4f(60.0, 100.0, 0.88, 0.95); arc_col[0] = green;
       redline = 103.0;
       nd[0] = vec4f(dial(P2.x * 100.0, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); nn = 1;
+      // (The F-4E's PERCENT RPM: 0 at the top, clockwise to 100 at nine o'clock, a red mark past it; no arcs.)
+      if (kind() == 3u) {
+        a0 = 0.0; a1 = rad(297.0); tn = 22.0; ln = 10.0; lfirst = 10.0; lstep = 10.0; ldiv = 1.0; lr = 0.64; lh = 0.14;
+        arcs[0] = vec4f(0.0); redline = 102.0; title = S_RPM; tpos = vec2f(0.12, -0.30); tsz = 0.12;
+        nd[0] = vec4f(dial(P2.x * 100.0, vmin, vmax, a0, a1), 0.86, 0.035, 0.18);
+      }
+      // (The Blackbird's J58s: rpm x 100, about 7,400 at full power [est].)
+      if (kind() == 7u) { vmax = 80.0; tn = 16.0; ln = 9.0; lstep = 10.0; ldiv = 1.0; arcs[0] = vec4f(30.0, 74.0, 0.88, 0.95); redline = 74.5; nd[0] = vec4f(dial(P2.x * 74.0, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); }
     }
     case 23u: { // exhaust gas temperature, degrees C x 100
       a0 = rad(-135.0); a1 = rad(135.0); vmax = 1000.0; tn = 20.0; tper = 2.0;
@@ -1044,6 +1410,12 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       arcs[0] = vec4f(200.0, 650.0, 0.88, 0.95); arc_col[0] = green;
       redline = 700.0;
       nd[0] = vec4f(dial(P2.y, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); nn = 1;
+      // (The F-4E's TEMP C x 100: 0 to 12 clockwise from five o'clock round to one, a red mark at 7; no arcs.)
+      if (kind() == 3u) {
+        a0 = rad(150.0); a1 = rad(390.0); vmax = 1200.0; tn = 24.0; ln = 12.0; lfirst = 100.0; lstep = 100.0; ldiv = 100.0; lr = 0.64; lh = 0.15;
+        arcs[0] = vec4f(0.0); redline = 685.0; title = S_TEMP; tpos = vec2f(0.0, 0.25); tsz = 0.12;
+        nd[0] = vec4f(dial(P2.y, vmin, vmax, a0, a1), 0.86, 0.035, 0.18);
+      }
     }
     case 24u: { // fuel flow of one engine, lb/h x 1000, the afterburner's included (a J79: 10 at military power, 35 lit)
       a0 = rad(-135.0); a1 = rad(135.0); vmax = 40.0; tn = 40.0; tper = 5.0;
@@ -1051,12 +1423,29 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       nd[0] = vec4f(dial(P2.z * 2.20462 / 1000.0, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); nn = 1;
       // (Concorde's: kg/h x 1000; an Olympus burns 16 flat out, 23 with reheat.)
       if (kind() == 6u) { vmax = 30.0; tn = 30.0; nd[0] = vec4f(dial(P2.z / 1000.0, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); }
+      // (The F-4E's FUEL FLOW PPH x 1000: 0 to 12 round from the top, the dry flow only (in
+      // afterburner about a quarter of the total, Heatblur manual).)
+      if (kind() == 3u) {
+        a0 = 0.0; a1 = rad(330.0); vmax = 12.0; tn = 24.0; tper = 2.0; ln = 12.0; lfirst = 0.0; lstep = 1.0; ldiv = 1.0; lr = 0.64; lh = 0.15;
+        title = S_PPH_X_1000; tpos = vec2f(0.0, -0.30); tsz = 0.10;
+        nd[0] = vec4f(dial(P2.z * 2.20462 / 1000.0 / (1.0 + 3.0 * burner()), vmin, vmax, a0, a1), 0.86, 0.035, 0.18);
+      }
+      // (The Blackbird's: a J58 burns some 48,000 lb/h in full afterburner at sea level.)
+      if (kind() == 7u) { vmax = 60.0; tn = 30.0; ln = 7.0; nd[0] = vec4f(dial(P2.z * 2.20462 / 1000.0, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); }
     }
     case 25u: { // nozzle position: wide open idling, closing to military power, open again as the burners light
       a0 = rad(-120.0); a1 = rad(120.0); vmax = 4.0; tn = 8.0; tper = 2.0;
       ln = 5.0; lfirst = 0.0; lstep = 1.0; lr = 0.58; lh = 0.2;
       let open = max(1.0 - smoothstep(0.05, 0.9, dry_power()), burner());
       nd[0] = vec4f(dial(0.6 + 3.2 * open, vmin, vmax, a0, a1), 0.84, 0.045, 0.15); nn = 1;
+      // (The F-4E's JET NOZZLE POSITION: OPEN on the left, 3/4, 1/2, 1/4, CLOSE on the right, over the top.)
+      if (kind() == 3u) {
+        a0 = rad(-70.0); a1 = rad(70.0); tn = 4.0; tper = 1.0; ln = 0.0;
+        q = uv + vec2f(0.0, 0.25);
+        nd[0] = vec4f(dial(4.0 - 3.6 * open, vmin, vmax, a0, a1), 0.80, 0.05, 0.0);
+        ink = max(str_at(uv, vec2f(-0.56, 0.05), S_OPEN, 0.15, px, 0.0), str_at(uv, vec2f(0.54, 0.05), S_CLOSE, 0.15, px, 0.0));
+        ink = max(ink, str_at(uv, vec2f(0.0, -0.18), S_NOZZLE, 0.13, px, 0.0));
+      }
     }
     case 26u: { // fuel on board, lb x 1000
       a0 = rad(-135.0); a1 = rad(135.0); vmax = 14.0; tn = 28.0; tper = 2.0;
@@ -1065,6 +1454,19 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       // (The Blackbird carries 80,000 lb: its scale runs to 90.)
       if (kind() == 7u) { vmax = 90.0; tn = 18.0; ln = 10.0; lstep = 10.0; arcs[0] = vec4f(0.0, 10.0, 0.88, 0.95); }
       nd[0] = vec4f(dial(P2.w * 2.20462 / 1000.0, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); nn = 1;
+      // (The F-4E's: the fuselage cells' 0 to 10 x 1000 lb over the top half, the total
+      // internal fuel in the counter below (LBS TOTAL INTERNAL); the fuel is pooled here, so
+      // the fuselage's share is taken as the total less the 3,100 lb of the wings' cells.)
+      if (kind() == 3u) {
+        let lb = P2.w * 2.20462;
+        a0 = rad(-90.0); a1 = rad(90.0); vmax = 10.0; tn = 20.0; tper = 2.0; ln = 6.0; lstep = 2.0; lr = 0.66; lh = 0.15;
+        arcs[0] = vec4f(0.0);
+        nd[0] = vec4f(dial(max(lb - 3100.0, 0.0) / 1000.0, vmin, vmax, a0, a1), 0.80, 0.04, 0.0);
+        let cb = abs(uv - vec2f(0.0, -0.30)) - vec2f(0.34, 0.11);
+        if (max(cb.x, cb.y) < 0.0) { bg = vec3f(0.0); }
+        tc = vec2f(0.0, -0.30); let nc = num_code(u32(lb / 10.0)); tcode = nc.x; tlen = nc.y; th = 0.17;
+        hub = false;
+      }
       // (Concorde's: tonnes, 96 of them with the tanks full.)
       if (kind() == 6u) {
         vmax = 100.0; tn = 20.0; ln = 6.0; lstep = 20.0;
@@ -1097,7 +1499,14 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       a0 = rad(-135.0); a1 = rad(135.0); vmax = 3500.0; tn = 35.0; tper = 5.0;
       ln = 8.0; lfirst = 0.0; lstep = 500.0; ldiv = 100.0;
       arcs[0] = vec4f(2100.0, 2700.0, 0.86, 0.95); arc_col[0] = green;
+      // (The 172RG's: a wide green arc 2100-2500, a narrow one 2500-2700 for 7,500 ft and above; POH figure 2-3.)
+      if (kind() == 0u) { arcs[0] = vec4f(2100.0, 2500.0, 0.86, 0.95); arcs[1] = vec4f(2500.0, 2700.0, 0.90, 0.95); arc_col[1] = green; }
       redline = 2700.0;
+      // (The DR400/180's, flight manual p. 2.06: red arc 2150-2350 rpm, green 2350-2600, red line 2700.)
+      if (kind() == 8u) {
+        arcs[0] = vec4f(2350.0, 2600.0, 0.86, 0.95);
+        arcs[1] = vec4f(2150.0, 2350.0, 0.86, 0.95); arc_col[1] = vec3f(0.6, 0.02, 0.01);
+      }
       nd[0] = vec4f(dial(P2.x, 0.0, vmax, a0, a1), 0.86, 0.035, 0.18); nn = 1;
       let hb = abs(uv - vec2f(0.0, -0.45)) - vec2f(0.2, 0.065);
       if (max(hb.x, hb.y) < 0.0) { bg = vec3f(0.0); tn = 0.0; ln = 0.0; }
@@ -1111,7 +1520,7 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       if (kind() == 10u) { arcs[0] = vec4f(15.0, 29.6, 0.86, 0.95); }
       nd[0] = vec4f(dial(P2.y, vmin, vmax, a0, a1), 0.86, 0.04, 0.18); nn = 1;
     }
-    case 8u, 9u, 10u, 11u, 12u, 13u, 16u, 18u, 34u: { // small engine gauges, dial low on the face
+    case 8u, 9u, 10u, 11u, 12u, 13u, 16u, 18u, 34u, 70u, 71u: { // small engine gauges, dial low on the face
       a0 = rad(-60.0); a1 = rad(60.0); tn = 10.0; tper = 5.0;
       q = (uv + vec2f(0.0, 0.35)) * 0.78;
       var v = 0.0; var g0 = 0.0; var g1 = 0.0;
@@ -1122,11 +1531,35 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       if (id == 12u) { v = P3.w; vmin = -60.0; vmax = 60.0; g0 = -5.0; g1 = 60.0; }
       if (id == 13u) { v = P4.x; vmin = 3.0; vmax = 7.0; g0 = 4.5; g1 = 5.5; }
       if (id == 16u) { v = P3.z; g0 = 0.5; g1 = 0.8; }
-      // (fuel flow, US gal/h: the Bonanza's, main.rs `cockpit_globals` row 3 w)
+      // (fuel flow, US gal/h: the Bonanza's, game/scene.rs `cockpit_globals` row 3 w)
       if (id == 34u) { v = G.cockpit[3].w; vmax = 30.0; g0 = 6.0; g1 = 27.0; }
       if (id == 18u) { v = select(P3.x * 1.6 + 30.0, G.cockpit[2].x, kind() == 0u || kind() == 10u); vmin = 200.0; vmax = 500.0; g0 = 200.0; g1 = 460.0; }
+      // The 172RG's markings (POH figure 2-3): oil temperature green 100-245 F,
+      // red line 245; oil pressure green 60-90 psi, red lines 25 and 115; CHT
+      // green 200-500 F, red line 500; suction green 4.5-5.4 in Hg.
+      if (kind() == 0u) {
+        if (id == 10u) { vmax = 260.0; g1 = 245.0; redline = 245.0; }
+        if (id == 11u) { vmax = 120.0; redline = 115.0; arcs[1] = vec4f(0.0, 25.0, 0.86, 0.95); arc_col[1] = vec3f(0.6, 0.02, 0.01); }
+        if (id == 18u) { vmax = 520.0; g1 = 500.0; redline = 500.0; }
+        if (id == 13u) { g1 = 5.4; }
+      }
+      // The DR400/180's (aircraft/dr400/cabin.rs): oil in degrees C and bar
+      // (flight manual p. 2.06: 60-118 C green, red line 118; 3.8-6.5 bar
+      // green, red at 1.7 and 7.9); its three tanks in litres, from the one
+      // simulated fuel load: the wings' 40 l each above the main tank's 110 l
+      // (70: the main tank); 71: fuel pressure, mbar (35-550 normal), as the
+      // engine-driven pump delivers it running.
+      if (kind() == 8u) {
+        let litres = (P2.z + P2.w) * 3.785;
+        if (id == 8u || id == 9u) { v = clamp((litres - 110.0) * 0.5, 0.0, 40.0); vmax = 40.0; g1 = 40.0; }
+        if (id == 10u) { v = (P3.x - 32.0) / 1.8; vmin = 40.0; vmax = 140.0; g0 = 60.0; g1 = 118.0; redline = 118.0; }
+        if (id == 11u) { v = P3.y * 0.0689; vmax = 10.0; g0 = 3.8; g1 = 6.5; redline = 7.9; }
+      }
+      if (id == 70u) { v = min((P2.z + P2.w) * 3.785, 110.0); vmax = 110.0; g0 = 10.0; g1 = 110.0; }
+      if (id == 71u) { v = 320.0 * smoothstep(250.0, 700.0, P2.x); vmax = 600.0; g0 = 35.0; g1 = 550.0; }
       arcs[0] = vec4f(g0, g1, 0.86, 0.95); arc_col[0] = green;
-      if (id == 8u || id == 9u) {
+      if (kind() == 8u && id == 11u) { arcs[1] = vec4f(0.0, 1.7, 0.86, 0.95); arc_col[1] = vec3f(0.6, 0.02, 0.01); }
+      if (id == 8u || id == 9u || id == 70u) {
         arcs[1] = vec4f(vmin, 2.0, 0.86, 0.95); arc_col[1] = vec3f(0.6, 0.02, 0.01);
         tc = vec2f(-0.55, 0.35); tcode = 0u; tlen = 1u; th = 0.16;
       }
@@ -1170,6 +1603,16 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       let fixed_ = max(max(tri, wing), 1.0 - smoothstep(0.04, 0.04 + px, r));
       col = vec3f(0.75, 0.35, 0.02) * fixed_;
       cov = fixed_;
+      if (kind() == 3u) {
+        // The F-4E's ADI: a ball, light grey above the horizon and black below,
+        // its pitch lines black on the grey; a white miniature aircraft.
+        let sky = smoothstep(hz - px, hz + px, qq.y) * step(r, 0.74);
+        bg = mix(vec3f(0.012), vec3f(0.46, 0.46, 0.43), sky);
+        let dark = ink * sky;
+        ink = ink * (1.0 - sky);
+        col = vec3f(0.85, 0.85, 0.82) * fixed_;
+        cov = max(fixed_, dark);
+      }
       hub = false;
     }
     case 4u: { // heading indicator: the card turns under a fixed lubber line
@@ -1207,7 +1650,7 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       }
       hub = false;
     }
-    case 15u: { // VOR / ILS course deviation indicator, on NAV 1 (G.nav, main.rs `nav_globals`)
+    case 15u: { // VOR / ILS course deviation indicator, on NAV 1 (G.nav, game/scene.rs `nav_globals`)
       let nv = G.nav;
       let flags = u32(nv.w + 0.5);
       let live = (flags & 1u) != 0u;
@@ -1284,11 +1727,211 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
     }
     case 19u, 33u: { // 172RG and DR400 fuel selector plates
       ink = 1.0 - smoothstep(0.0, px, abs(r - 0.92) - 0.02);
-      ink = max(ink, str_at(uv, vec2f(0.0,0.62), select(S_BOTH, S_MAIN, id == 33u), 0.17, px, 0.0));
+      // (The DR400/180's, flight manual p. 2.08: shut-off at the top, the main tank at the bottom.)
+      let flip = select(1.0, -1.0, id == 33u);
+      ink = max(ink, str_at(uv, vec2f(0.0,0.62 * flip), select(S_BOTH, S_MAIN, id == 33u), 0.17, px, 0.0));
       ink = max(ink, str_at(uv, vec2f(-0.62,0.0), S_L, 0.17, px, 0.0));
       ink = max(ink, str_at(uv, vec2f(0.62,0.0), S_R, 0.17, px, 0.0));
-      ink = max(ink, str_at(uv, vec2f(0.0,-0.65), S_OFF, 0.17, px, 0.0));
+      ink = max(ink, str_at(uv, vec2f(0.0,-0.65 * flip), S_OFF, 0.17, px, 0.0));
       hub = false;
+    }
+    // ---- The C-130H's instruments (aircraft/c130/deck.rs `gauge_id`), all
+    // from the one simulated engine (`c130_eng`) and the jet readings
+    // game/scene.rs `instruments` sends (row 3.x carries the pitch trim for it).
+    case 40u: { // torquemeter, in-lb x 1000 (T56-A-15: 19,600 the take-off limit), as the HC-130H's:
+      // -5 at 1 o'clock clockwise through 0 at 3 to 25 at 11; no coloured arcs, a red
+      // mark at the limit; the vernier (one turn a thousand) top right.
+      a0 = rad(40.0); a1 = rad(340.0); vmin = -5.0; vmax = 25.0; tn = 30.0; tper = 5.0;
+      ln = 7.0; lfirst = -5.0; lstep = 5.0; lr = 0.62; lh = 0.15;
+      redline = 19.6;
+      let tq = c130_eng().x / 1000.0;
+      nd[0] = vec4f(dial(tq, vmin, vmax, a0, a1), 0.86, 0.03, 0.2); nn = 1;
+      ink = max(ink, c130_sub(uv, vec2f(0.30, 0.47), 0.2, fract(tq), px));
+      title = S_TORQUE; tpos = vec2f(0.0, -0.22);
+    }
+    case 41u: { // tachometer, percent RPM (100% = 13,820 rpm): the simulated speed, 72% at ground idle (c130_eng).
+      // As the HC-130H's: 0 at the top clockwise to 100 at half past nine, the vernier (one
+      // turn ten percent) top left, a red mark at the overspeed limit.
+      a0 = 0.0; a1 = rad(285.0); vmax = 100.0; tn = 50.0; tper = 5.0;
+      ln = 11.0; lfirst = 0.0; lstep = 10.0; lr = 0.63; lh = 0.14;
+      redline = 103.5;
+      let rpm = c130_eng().y;
+      nd[0] = vec4f(a0 + rpm / 100.0 * (a1 - a0), 0.86, 0.03, 0.2); nn = 1;
+      ink = max(ink, c130_sub(uv, vec2f(-0.30, 0.45), 0.19, fract(rpm / 10.0), px));
+      title = S_RPM;
+    }
+    case 42u: { // turbine inlet temperature, deg C x 100 (1,083 the take-off limit), as the HC-130H's:
+      // 0 at 1 o'clock clockwise to 12 at half past ten, a blue-green band round the
+      // working range, the broad white pointer, the vernier (one turn a hundred) at
+      // the top and the red flag window low (an estimate of its legend: not drawn).
+      a0 = rad(30.0); a1 = rad(315.0); vmax = 1200.0; tn = 24.0; tper = 2.0;
+      ln = 13.0; lfirst = 0.0; lstep = 100.0; ldiv = 100.0; lr = 0.63; lh = 0.14;
+      arcs[0] = vec4f(300.0, 1050.0, 0.79, 0.84); arc_col[0] = vec3f(0.04, 0.42, 0.48);
+      redline = 1083.0;
+      nd[0] = vec4f(dial(P2.y, vmin, vmax, a0, a1), 0.80, 0.055, 0.12); nn = 1;
+      ink = max(ink, c130_sub(uv, vec2f(0.0, 0.46), 0.17, fract(P2.y / 100.0), px));
+      let flag = step(abs(uv.x), 0.11) * step(abs(uv.y + 0.40), 0.045);
+      col += vec3f(0.55, 0.03, 0.02) * flag; cov = max(cov, flag);
+      title = S_TIT; tpos = vec2f(0.0, -0.22);
+    }
+    case 43u: { // fuel flow, lb/h x 1000, on the HC-130H's non-linear dial (c130_ff_ang), printed in yellow
+      let ff = P2.z * 2.20462 / 1000.0;
+      nd[0] = vec4f(c130_ff_ang(clamp(ff, 0.0, 10.0)), 0.86, 0.035, 0.18); nn = 1;
+      let ta = unwrap(ang_of(q), -0.05);
+      let hv = c130_ff_val(ta);
+      // Graduations every 100 lb/h to 3,000, every 500 on; long at each thousand.
+      var tk = clamp(round(hv * 10.0) / 10.0, 0.0, 3.0);
+      var major = abs(tk - round(tk)) < 0.01;
+      if (hv > 3.0) { tk = clamp(round(hv * 2.0) / 2.0, 3.0, 10.0); major = abs(tk - round(tk)) < 0.01; }
+      let in_scale = step(ta, rad(302.0));
+      let tlen_ = select(0.085, 0.17, major);
+      let tw = select(0.011, 0.022, major);
+      let dd = abs(wrapa(ta - c130_ff_ang(tk))) * r;
+      ink = max(ink, in_scale * smoothstep(0.95 - tlen_ - px, 0.95 - tlen_ + px, r) * smoothstep(0.95 + px, 0.95 - px, r) * (1.0 - smoothstep(tw - px, tw + px, dd)));
+      let lv = clamp(round(hv), 0.0, 10.0);
+      let la = c130_ff_ang(lv);
+      let nc = num_code(u32(lv));
+      if (in_scale > 0.5 || lv < 0.5) { tp = q; tc = vec2f(sin(la), cos(la)) * 0.62; tcode = nc.x; tlen = nc.y; th = 0.15; }
+      title = S_FUEL_FLOW; tpos = vec2f(0.0, 0.2);
+      ink_c = vec3f(0.80, 0.62, 0.22); ndl_c = vec3f(0.85, 0.66, 0.24);
+    }
+    case 44u, 45u, 46u, 47u, 48u: { // the oil: temperature, pressure, gearbox pressure, quantity; the oil cooler flap
+      a0 = rad(-135.0); a1 = rad(135.0); tn = 20.0; tper = 5.0; lr = 0.6; lh = 0.17;
+      let e = c130_eng();
+      let turn = sat(P2.x / C130G_IDLE);
+      var v = 0.0;
+      if (id == 44u) { vmin = -50.0; vmax = 150.0; tn = 20.0; tper = 5.0; ln = 5.0; lfirst = -50.0; lstep = 50.0; arcs[0] = vec4f(60.0, 85.0, 0.88, 0.95); redline = 100.0; v = mix(P3.w, 75.0, e.z); title = S_OIL; units = S_TEMP; upos = vec2f(0.0, -0.5); }
+      if (id == 45u) { vmax = 100.0; ln = 6.0; lstep = 20.0; arcs[0] = vec4f(50.0, 60.0, 0.88, 0.95); redline = 75.0; v = 55.0 * turn * turn; title = S_OIL_PRESS; }
+      if (id == 46u) { vmax = 300.0; tn = 30.0; ln = 4.0; lstep = 100.0; ldiv = 100.0; arcs[0] = vec4f(150.0, 250.0, 0.88, 0.95); v = 210.0 * turn * turn; title = S_GEARBOX_OIL; }
+      if (id == 47u) { vmax = 12.0; tn = 12.0; tper = 2.0; ln = 7.0; lstep = 2.0; arcs[0] = vec4f(0.0, 4.0, 0.88, 0.95); arc_col[0] = vec3f(0.6, 0.02, 0.01); v = 9.6; title = S_OIL_QTY; }
+      if (id == 48u) { a0 = rad(190.0); a1 = rad(340.0); vmax = 100.0; tn = 10.0; ln = 2.0; lstep = 50.0; v = e.z * (15.0 + 55.0 * e.w); title = S_COOLER_FLAP; }
+      if (id != 47u) { arc_col[0] = green; }
+      // (As in the HC-130H photograph: the gearbox oil and oil quantity dials
+      // carry blue-green bands; the oil dials are printed in yellow.)
+      if (id == 46u) { arc_col[0] = vec3f(0.04, 0.42, 0.48); }
+      if (id == 47u) { arcs[1] = vec4f(4.0, 12.0, 0.90, 0.96); arc_col[1] = vec3f(0.04, 0.42, 0.48); }
+      if (id != 45u) { ink_c = vec3f(0.80, 0.62, 0.22); ndl_c = vec3f(0.85, 0.66, 0.24); }
+      nd[0] = vec4f(dial(v, vmin, vmax, a0, a1), 0.86, 0.04, 0.18); nn = 1;
+    }
+    case 49u: { // radar altimeter, ft x 100, on its non-linear dial (c130_ra_ang); the needle stops at 2,500 ft
+      nd[0] = vec4f(c130_ra_ang(clamp(P3.z, 0.0, 2500.0)), 0.86, 0.035, 0.18); nn = 1;
+      // Graduations every 20 ft to 500, every 100 ft on to 2,500; long every 100 and every 500.
+      let ta = unwrap(ang_of(q), -0.05);
+      let hv = c130_ra_ft(ta);
+      var tk = clamp(round(hv / 100.0) * 100.0, 500.0, 2500.0);
+      var major = abs(tk - round(tk / 500.0) * 500.0) < 0.5;
+      if (hv <= 500.0) { tk = clamp(round(hv / 20.0) * 20.0, 0.0, 500.0); major = abs(tk - round(tk / 100.0) * 100.0) < 0.5; }
+      let tlen_ = select(0.085, 0.17, major);
+      let tw = select(0.011, 0.022, major);
+      let dd = abs(wrapa(ta - c130_ra_ang(tk))) * r;
+      ink = max(ink, smoothstep(0.95 - tlen_ - px, 0.95 - tlen_ + px, r) * smoothstep(0.95 + px, 0.95 - px, r) * (1.0 - smoothstep(tw - px, tw + px, dd)));
+      // The numbers: 1 to 5 down the right, 10, 15, 20, 25 up the left.
+      var lv = clamp(round(hv / 500.0), 2.0, 5.0) * 500.0;
+      if (hv <= 750.0) { lv = clamp(round(hv / 100.0), 1.0, 5.0) * 100.0; }
+      let la = c130_ra_ang(lv);
+      let nc = num_code(u32(round(lv / 100.0)));
+      tp = q; tc = vec2f(sin(la), cos(la)) * 0.62; tcode = nc.x; tlen = nc.y; th = 0.14;
+      title = S_RADIO_ALT; units = S_FT_X_100;
+    }
+    case 50u, 51u, 52u, 53u, 54u: { // hydraulic pressures, psi x 1000: utility, booster, auxiliary, brakes, rudder boost
+      a0 = rad(-135.0); a1 = rad(135.0); vmax = 4.0; tn = 20.0; tper = 5.0;
+      ln = 5.0; lfirst = 0.0; lstep = 1.0; lr = 0.6; lh = 0.18;
+      arcs[0] = vec4f(2.8, 3.2, 0.88, 0.95); arc_col[0] = green;
+      // The engine-driven pumps follow the engines; the auxiliary pump (electric) is
+      // not simulated and the brake accumulator holds its charge.
+      var v = 3.0 * smoothstep(0.2, 0.6, P2.x / C130G_IDLE);
+      if (id == 52u) { v = 0.0; }
+      if (id == 53u) { v = 2.9; }
+      nd[0] = vec4f(dial(v, vmin, vmax, a0, a1), 0.86, 0.045, 0.18); nn = 1;
+      var names = array<u32, 5>(S_UTILITY, S_BOOSTER, S_AUXILIARY, S_BRAKES, S_RUDDER_BOOST);
+      title = names[id - 50u]; units = S_PSI_X_1000;
+    }
+    case 55u: { // flap position, percent of full travel (36 deg, c130::dims::FLAP_MAX_DEG)
+      a0 = rad(-135.0); a1 = rad(135.0); vmax = 100.0; tn = 20.0; tper = 2.0;
+      ln = 6.0; lfirst = 0.0; lstep = 20.0; lr = 0.6; lh = 0.16;
+      nd[0] = vec4f(dial(P4.w / 36.0 * 100.0, vmin, vmax, a0, a1), 0.86, 0.045, 0.18); nn = 1;
+      title = S_FLAPS; units = S_PERCENT;
+    }
+    case 56u, 57u: { // trim tab positions: elevator (from the pitch trim), rudder (no rudder trim simulated: 0)
+      a0 = rad(-120.0); a1 = rad(120.0); vmin = -25.0; vmax = 25.0; tn = 10.0; tper = 5.0;
+      ln = 3.0; lfirst = -25.0; lstep = 25.0; lr = 0.58; lh = 0.18;
+      // The pitch trim (an angle of attack) across the dial's span: zero tab
+      // where the aircraft is trimmed for cruise (C130G_TRIM.x), the stops
+      // (25) at the trim's own limits either way. (The real tab's travel in
+      // degrees was not found: the end marks are the trim's limits.)
+      let t = P3.x - C130G_TRIM.x;
+      let v = select(0.0, 25.0 * select(t / (C130G_TRIM.x - C130G_TRIM.y), t / (C130G_TRIM.z - C130G_TRIM.x), t > 0.0), id == 56u);
+      nd[0] = vec4f(dial(v, vmin, vmax, a0, a1), 0.84, 0.05, 0.15); nn = 1;
+      title = select(S_RUDDER_TAB, S_ELEV_TAB, id == 56u); tpos = vec2f(0.0, -0.45); units = select(S_L_R, S_NOSE_UP, id == 56u); upos = vec2f(0.0, 0.35);
+    }
+    case 58u, 59u: { // fuel quantity, lb x 1000: a tank's share (the fuel is pooled, not tank by tank) and the total
+      a0 = rad(-135.0); a1 = rad(135.0); lr = 0.6; lh = 0.16;
+      let lb = P2.w * 2.20462 / 1000.0;
+      var v = lb / 8.0;
+      vmax = 10.0; tn = 20.0; tper = 2.0; ln = 6.0; lstep = 2.0;
+      if (id == 59u) { v = lb; vmax = 70.0; tn = 14.0; ln = 8.0; lstep = 10.0; }
+      nd[0] = vec4f(dial(v, vmin, vmax, a0, a1), 0.86, 0.04, 0.18); nn = 1;
+      title = S_FUEL_QTY; units = S_LBS_X_1000;
+    }
+    case 60u: { // a landing gear position indicator: the wheel down and locked, UP, striped in transit
+      let g = P4.z;
+      bg = vec3f(0.015);
+      if (g > 0.99) {
+        ink = (1.0 - smoothstep(0.0, px, abs(r - 0.55) - 0.07)) + (1.0 - smoothstep(0.0, px, r - 0.10));
+      } else if (g < 0.01) {
+        ink = str_at(uv, vec2f(0.0), S_UP, 0.75, px, 0.0);
+      } else {
+        ink = step(0.5, fract((uv.x + uv.y) * 2.2));
+      }
+      hub = false;
+    }
+    case 61u: { // horizontal situation indicator: the heading card, the course arrow and its deviation bar (NAV 1)
+      let hdg = rad(P0.w);
+      a0 = 0.0; a1 = rad(360.0); tn = 72.0; tper = 2.0;
+      q = rot2(uv, -hdg);
+      if (r < 0.72) { tn = 0.0; }
+      let k = round((ang_of(uv) + hdg) / rad(30.0));
+      let a = k * rad(30.0) - hdg;
+      tp = rot2(uv - vec2f(sin(a), cos(a)) * 0.6, a);
+      tc = vec2f(0.0);
+      let cc = card_code(i32(k));
+      tcode = cc.x; tlen = cc.y; th = 0.14;
+      if (r < 0.5) { tlen = 0u; }
+      let nv = G.nav;
+      let live = (u32(nv.w + 0.5) & 1u) != 0u;
+      let ca = rot2(uv, rad(nv.z) - hdg);
+      let shaft = step(abs(ca.x), 0.018) * step(0.18, abs(ca.y)) * step(abs(ca.y), 0.55);
+      let head = step(abs(ca.x), (0.62 - ca.y) * 0.45) * step(0.5, ca.y) * step(ca.y, 0.62);
+      let dev = select(0.0, clamp(nv.x, -1.0, 1.0) * 0.3, live);
+      let bar = step(abs(ca.x - dev), 0.018) * step(abs(ca.y), 0.17);
+      let dots = (1.0 - smoothstep(0.02, 0.02 + px, length(vec2f(abs(ca.x) - round(abs(ca.x) / 0.15) * 0.15, ca.y)))) * step(0.1, abs(ca.x)) * step(abs(ca.x), 0.32);
+      ink = max(ink, dots);
+      let lub = step(abs(uv.x), (0.98 - uv.y) * 0.4) * step(0.84, uv.y);
+      let plane = max((1.0 - smoothstep(0.0, px, abs(uv.x) - 0.02)) * step(abs(uv.y + 0.05), 0.2), (1.0 - smoothstep(0.0, px, abs(uv.y - 0.03) - 0.02)) * step(abs(uv.x), 0.16));
+      let arrow = max(max(shaft, head), bar);
+      col = vec3f(0.85, 0.15, 0.85) * arrow + vec3f(0.75, 0.35, 0.02) * lub + vec3f(0.75) * plane;
+      cov = max(max(arrow, lub), plane);
+      hub = false;
+    }
+    case 62u: { // a dial whose reading is not simulated (cabin pressure, the accelerometer...): needle at rest
+      a0 = rad(-135.0); a1 = rad(135.0); vmax = 10.0; tn = 20.0; tper = 5.0;
+      ln = 6.0; lfirst = 0.0; lstep = 2.0; lr = 0.6; lh = 0.17;
+      nd[0] = vec4f(dial(0.0, vmin, vmax, a0, a1), 0.86, 0.04, 0.18); nn = 1;
+    }
+    // The Phantom's own (aircraft/f4; main.rs `instruments` puts its AOA units and load factor in row 3).
+    case 63u: { // angle of attack, units 0 to 30: the approach (on-speed) index at 19.2
+      a0 = rad(-150.0); a1 = rad(60.0); vmax = 30.0; tn = 30.0; tper = 5.0;
+      ln = 4.0; lfirst = 0.0; lstep = 10.0; lr = 0.62; lh = 0.16;
+      arcs[0] = vec4f(18.7, 19.7, 0.86, 0.97); arc_col[0] = vec3f(0.75, 0.75, 0.72);
+      nd[0] = vec4f(dial(P3.w, vmin, vmax, a0, a1), 0.86, 0.04, 0.18); nn = 1;
+      title = S_AOA; tpos = vec2f(0.0, -0.40); tsz = 0.12;
+    }
+    case 64u: { // accelerometer, g: -4 to 10, the limits marked red
+      a0 = rad(-210.0); a1 = rad(210.0); vmin = -4.0; vmax = 10.0; tn = 28.0; tper = 2.0;
+      ln = 8.0; lfirst = -4.0; lstep = 2.0; lr = 0.62; lh = 0.16;
+      arcs[0] = vec4f(8.5, 10.0, 0.86, 0.97); arc_col[0] = vec3f(0.6, 0.02, 0.01);
+      arcs[1] = vec4f(-4.0, -3.0, 0.86, 0.97); arc_col[1] = vec3f(0.6, 0.02, 0.01);
+      nd[0] = vec4f(dial(P3.y, vmin, vmax, a0, a1), 0.86, 0.04, 0.18); nn = 1;
     }
     default: {}
   }
@@ -1325,6 +1968,8 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
     }
   }
   if (tlen > 0u) { ink = max(ink, label_code(tp, tc, tcode, tlen, th, px)); }
+  if (title > 0u) { ink = max(ink, str_at(uv, tpos, title, tsz, px, 0.0)); }
+  if (units > 0u) { ink = max(ink, str_at(uv, upos, units, tsz * 0.72, px, 0.0)); }
   if (hub) {
     let hb = 1.0 - smoothstep(0.075 - px, 0.075 + px, r);
     ndl = ndl * (1.0 - hb);
@@ -1332,8 +1977,8 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
     cov = max(cov, hb);
   }
   var c = mix(bg, col / max(cov, 1e-3), sat(cov));
-  c = mix(c, vec3f(0.78, 0.78, 0.74), ink * (1.0 - cov * 0.5));
-  c = mix(c, vec3f(0.82, 0.82, 0.78), ndl);
+  c = mix(c, ink_c, ink * (1.0 - cov * 0.5));
+  c = mix(c, ndl_c, ndl);
   c *= 1.0 - 0.6 * smoothstep(0.8, 1.0, r) * step(r, 1.01) * select(1.0, 0.0, id == 17u);
   return vec4f(c, max(ink, ndl) * 0.8 + cov * 0.2);
 }
@@ -1422,6 +2067,15 @@ fn vis(ndv: f32, ndl: f32, a: f32) -> f32 {
 // The other painted types' work the same way, each with its own rectangle
 // (PT, from its aircraft::Paint); those with a picture of each side have
 // their lettering the right way round on both.
+// The A350's two more side pictures (assets/blender/a350_paint.py: side_body,
+// right_body) see only its body and what is close to it, the wing's and the
+// tailplane's roots and their fillets: seen whole from a side, the outer wing,
+// the nacelles and the outer tailplane stand in front of them, and those
+// surfaces face sideways too. How far out from the centreline they see, at
+// station L.z (a350.py `body_x`: 3.8 m along the cabin, in to 2.3 m from 48
+// to 58 m aft of the radome's tip, which is 30.93 m ahead of the datum).
+fn a350_body_x(z: f32) -> f32 { return mix(3.8, 2.3, clamp((z + 30.93 - 48.0) / 10.0, 0.0, 1.0)); }
+
 fn hornet_paint(L: vec3f, Nl: vec3f, dLx: vec3f, dLy: vec3f) -> vec4f {
   // across (and up the side views), fore and aft; then how far the pictures' edges are from the datum: to the side, ahead, below
   let box = PT.box.xy;
@@ -1436,7 +2090,9 @@ fn hornet_paint(L: vec3f, Nl: vec3f, dLx: vec3f, dLy: vec3f) -> vec4f {
   var c = vec3f(0.0);
   if (w.x > 0.004) { c += w.x * textureSampleGrad(t_paint, s_aniso, vec2f((L.x + off.x) / box.x, v), 0, vec2f(dLx.x / box.x, dv.x), vec2f(dLy.x / box.x, dv.y)).rgb; }
   if (w.y > 0.004) { c += w.y * textureSampleGrad(t_paint, s_aniso, vec2f((off.x - L.x) / box.x, v), 1, vec2f(-dLx.x / box.x, dv.x), vec2f(-dLy.x / box.x, dv.y)).rgb; }
-  if (w.z > 0.004) { c += w.z * textureSampleGrad(t_paint, s_aniso, vec2f((L.y + off.z) / box.x, v), 2 + select(0, 1, PT.view.x > 3.5 && n.x > 0.0), vec2f(dLx.y / box.x, dv.x), vec2f(dLy.y / box.x, dv.y)).rgb; }
+  // (With six pictures, the A350's, its body's own side pictures near the centreline.)
+  let near_body = PT.view.x > 5.5 && abs(L.x) < a350_body_x(L.z);
+  if (w.z > 0.004) { c += w.z * textureSampleGrad(t_paint, s_aniso, vec2f((L.y + off.z) / box.x, v), 2 + select(0, 1, PT.view.x > 3.5 && n.x > 0.0) + select(0, 2, near_body), vec2f(dLx.y / box.x, dv.x), vec2f(dLy.y / box.x, dv.y)).rgb; }
   return vec4f(c, 1.0);
 }
 
@@ -1480,6 +2136,12 @@ const CONCORDE_CABIN = array<f32, 5>(1.3, -0.75, 1.5, -25.3, -20.85);
 // The G650's flight deck (g650/mod.rs: the nose section's skin, FLOOR_Y, DECK_Z), likewise.
 const G650_TUB = vec4f(1.20, -0.36, -12.75, -9.95);
 const G650_CABIN = array<f32, 5>(1.15, -0.36, 1.55, -12.75, -9.95);
+// The A350's flight deck (a350/mod.rs: the nose section from the radome's joint to DECK_Z, above FLOOR_Y), likewise.
+const A350_TUB = vec4f(2.3, -0.02, -29.53, -25.93);
+const A350_CABIN = array<f32, 5>(2.25, -0.02, 2.9, -29.53, -25.93);
+// The A320's flight deck and passenger cabin (a320/mod.rs), likewise.
+const A320_TUB = vec4f(1.99, 0.15, -15.44, 14.6);
+const A320_CABIN = array<f32, 5>(1.85, 0.15, 2.55, -15.40, 14.5);
 // The nozzle a point belongs to: `nozzle()`, or of two engines a side the nearer one.
 fn nozzle_at(L: vec3f) -> vec3f {
   if (kind() == 6u) { return vec3f(select(CONCORDE_NOZZLE.x, CONCORDE_NOZZLE.y, abs(L.x) > 0.5 * (CONCORDE_NOZZLE.x + CONCORDE_NOZZLE.y)), CONCORDE_NOZZLE.zw); }
@@ -1589,6 +2251,44 @@ fn rocket_plume(in: VOut) -> vec4f {
   return vec4f(col * glow * G.sun_dir.w * mix(0.15, 0.012, night), 0.0);
 }
 
+// The heat haze behind an engine with no plume of its own (heathaze.rs, the
+// plume material's layer 4): three quads crossed along the jet and
+// six discs across it. uv.x how far
+// aft (0 at the nozzle, 1 at the end); col.x the jet's radius at the nozzle
+// (m), col.yz where on its cross-section (-1..1). What lies behind wavers as
+// the hot, turbulent jet bends the light passing through it, more the harder
+// the engines run; the eddies stream aft at the jet's pace.
+fn jet_haze(in: VOut) -> vec4f {
+  let dry = dry_power();
+  let r = max(in.col.x, 0.2);
+  let x = in.uv.x;
+  let ndv = abs(dot(normalize(in.N), normalize(in.P)));
+  var k = (0.35 + 0.65 * dry) * smoothstep(0.0, 0.06, x) * (1.0 - smoothstep(0.35, 1.0, x));
+  // (strongest along the jet's axis, gone at the haze's edge; the long quads
+  // and the discs each fade out as they turn edge-on)
+  k *= 1.0 - smoothstep(0.3, 1.0, length(in.col.yz));
+  k *= smoothstep(0.08, 0.45, ndv);
+  if (k < 0.01) { discard; }
+  let t = G.time.x;
+  let L = in.L / r;
+  let flow = t * (2.0 + 4.0 * dry);
+  // Eddies about the jet's radius across riding on ones three times that,
+  // streaming aft and churning as they go: slow and broad enough that the
+  // temporal anti-aliasing follows them instead of averaging them away.
+  let n1 = nz(vec3f(L.x * 0.06, L.y * 0.06, L.z * 0.03 - flow * 0.03));
+  let n2 = nz(vec3f(L.x * 0.18 + 2.3, L.y * 0.18, L.z * 0.09 - flow * 0.09 + t * 0.05));
+  let w = (vec2f(n1.g, n1.b) - 0.5) + (vec2f(n2.r, n2.a) - 0.5) * 1.2;
+  // In proportion to the jet's size on the screen: some pixels close behind
+  // an airliner, nothing from far off.
+  let off = w * k * 1.5 * r / max(length(in.P), 10.0) * vec2f(G.screen.y * G.screen.z, 1.0);
+  let uv = in.clip.xy * G.screen.zw + off;
+  var seen = textureLoad(t_scene, vec2i(in.clip.xy), 0).rgb;
+  let q = vec2i(clamp(uv * G.screen.xy, vec2f(0.0), G.screen.xy - 1.0));
+  if (textureLoad(t_gdepth, q, 0) <= in.clip.z) { seen = textureSampleLevel(t_scene, s_clamp, uv, 0.0).rgb; }
+  let a = sat(k * 1.4);
+  return vec4f(seen * a, a);
+}
+
 // The exhaust plume (material 17, drawn in the transparent pass): shells and
 // discs round each engine's jet that glow by how squarely they are looked
 // through, so the whole reads as a volume. in.mat.w: 0 the heat haze, 1 the
@@ -1596,13 +2296,16 @@ fn rocket_plume(in: VOut) -> vec4f {
 // jet). Dry, the jet only makes the air shimmer; with the afterburners lit
 // it is a flame five metres long with shock diamonds standing in it.
 fn plume(in: VOut) -> vec4f {
+  if (u32(in.mat.w + 0.5) == 4u) { return jet_haze(in); }
   if (kind() == 5u) { return rocket_plume(in); }
   let layer = u32(in.mat.w + 0.5);
   let ab = burner();
   let dry = dry_power();
   let L = in.L;
-  // (how far aft of the nozzle, in the Hornet's plume's lengths)
-  let z = (L.z - nozzle_at(L).z) / select(plume_scale(), SR71_PLUME.y, kind() == 7u);
+  // (how far aft of the nozzle, in the Hornet's plume's lengths; min reheat
+  // burns a shorter flame than max, which reaches the full length)
+  let reach = select(1.0, mix(0.55, 1.0, sat((ab - 0.3) / 0.7)), ab > 0.01);
+  let z = (L.z - nozzle_at(L).z) / select(plume_scale(), SR71_PLUME.y, kind() == 7u) / reach;
   let V = normalize(in.P);
   let ndv = abs(dot(normalize(in.N), V));
   let t = G.time.x;
@@ -1692,12 +2395,25 @@ fn surface(in: VOut) -> Shaded {
   let dLy = dpdy(in.L);
   // low preset skips panel lines and rivets, G.quality.x is 1.8 there.
   var rel = vec3f(0.0);
-  if (G.quality.x <= 1.5) { rel = relief(pt, in.uv, in.L, in.Nl, px); }
+  if (G.quality.x <= 1.5) {
+    rel = relief(pt, in.uv, in.L, in.Nl, px);
+  }
+  // (The A320's finishes, where they are its own: skin320.wgsl; inside on every preset.
+  // Only in the shader specialised to the A320: in the generic one this code
+  // grew the pixel shader past what the Windows CI's WARP survives (device lost).)
+  if (KIND == 13u && (G.quality.x <= 1.5 || pt != P_HORNET)) {
+    let r = relief320(id, pt, in.uv, in.L, in.Nl, px);
+    if (r.x > -0.5) { rel = r; }
+  }
   // The Hornet's paint; its panel lines and rivets, darker than the skin
   // round them, are taken to lie a little below it.
   var paint = vec4f(0.0);
   if (PT.view.x > 0.5 && pt == P_HORNET) {
-    paint = hornet_paint(in.L, in.Nl, dLx, dLy);
+    if (kind() == 12u && PT.view.x == 1.0) {
+      paint = textureSampleGrad(t_paint, s_aniso, in.uv, 0, duvx, duvy);
+    } else {
+      paint = hornet_paint(in.L, in.Nl, dLx, dLy);
+    }
     rel.x += luma(paint.rgb) * 0.004 * PT.view.y * paint.a * (1.0 - smoothstep(0.003, 0.012, px));
   }
   let hx = dpdx(rel.x);
@@ -1753,6 +2469,8 @@ fn surface(in: VOut) -> Shaded {
     case 0u, 1u, 15u: {
       if (id == 1u) { albedo = livery(L, px * 1.2, pt); }
       rough = select(0.13 + 0.08 * ns.g, 0.5 + 0.15 * ns.g, id == 15u);
+      // (The C-130's paint: flat military finishes, or a civil gloss; sheen_c130.)
+      if (id == 1u && kind() == 11u) { rough = sheen_c130(L, pt, px * 1.2) + 0.08 * ns.g; }
       if (id == 1u && bare_c172()) {
         // Bare aluminium, as `case 2u`; the black registration stays paint.
         metal = smoothstep(0.08, 0.3, luma(albedo));
@@ -1764,12 +2482,14 @@ fn surface(in: VOut) -> Shaded {
         albedo = paint.rgb * 0.85;
         // (The G650 in an airline's scheme: painted over its plain skin.)
         if (kind() == 9u && livery_style() > 0u) { albedo = livery_g650(L, albedo, px * 1.2); }
+        // (The A350's black mask round its flight deck's windows.)
+        if (kind() == 12u) { albedo = mix(albedo, vec3f(0.016, 0.017, 0.019), mask350(L, max(px, 0.002))); }
         // (Only the Hornet's: on a camouflage the tans and greens are not stains.)
         rough = 0.48 + 0.14 * ns.g - select(0.0, 0.12, kind() == 2u) * smoothstep(0.02, 0.10, paint.r - paint.b);
         // (A dark paint's panels: the lighter, baked ones flatter, the darker, fresher ones with more of a sheen.)
         rough += PT.view.z * (sat(luma(paint.rgb) * 25.0) - 0.5);
         // (Concorde's is an airliner's gloss white, kept clean.)
-        if (kind() == 6u) { rough = 0.16 + 0.08 * ns.g; }
+        if (kind() == 6u || kind() == 12u || kind() == 13u) { rough = 0.16 + 0.08 * ns.g; }
         // (The G650's: a business jet's deep gloss, polished.)
         if (kind() == 9u) { rough = 0.12 + 0.06 * ns.g; }
       }
@@ -1912,7 +2632,9 @@ fn surface(in: VOut) -> Shaded {
         // Printed legends, button faces, scales (deck747.wgsl): white paint
         // lit from behind at night; annunciators that are on glow by day too.
         let code = u32(floor(in.mat.w));
-        let lg = legend(code % 16u, code / 16u, in.uv, max(in.wear, 0.05), max(duv, 0.002), fract(in.mat.w) * 100.0);
+        var lg = legend(code % 16u, code / 16u, in.uv, max(in.wear, 0.05), max(duv, 0.002), fract(in.mat.w) * 100.0);
+        // (The Airbuses' pushbutton legends take styles 11-15 for their own: deck350.wgsl `legend350`.)
+        if ((kind() == 12u || kind() == 13u) && code % 16u >= 11u) { lg = legend350(code % 16u, code / 16u, in.uv, max(in.wear, 0.05), max(duv, 0.002)); }
         albedo = mix(albedo, lg.col, lg.a);
         rough = mix(rough, 0.35, lg.a);
         emit = (lg.glow * mix(0.0, 0.004, night) + lg.lit * mix(0.05, 0.012, night)) * G.sun_dir.w;
@@ -1924,6 +2646,13 @@ fn surface(in: VOut) -> Shaded {
         if (kind() == 4u) { emit *= vec3f(0.55, 1.0, 0.62); }
         // (The Blackbird's in red, as the Phantom's.)
         if (kind() == 7u) { emit *= vec3f(1.0, 0.22, 0.12); }
+      }
+      if (pt == 0u && kind() == 1u && in.wear > 0.0) {
+        // The 747's knobs, grips and handles (b747/deck.rs `worn`): polished
+        // smooth and greyed by hands where they are held.
+        let w = in.wear * smoothstep(0.3, 0.75, nz(L * 140.0).r);
+        rough = mix(rough, 0.2, w);
+        albedo = mix(albedo, albedo * vec3f(0.82, 0.80, 0.76) + vec3f(0.004), w * 0.55);
       }
       if (pt == P_LINING && kind() == 1u) {
         // The flight deck's lining: matte, stippled plastic.
@@ -1984,6 +2713,8 @@ fn surface(in: VOut) -> Shaded {
         case 5u: { on = P5.w; k = mix(0.3, 2.0, night); }
         case 6u: { on = step(0.999, P4.z) * select(1.0, G.cockpit[2].z, kind() == 0u || kind() == 9u); k = mix(0.05, 0.01, night); }
         case 7u: { on = step(P4.z, 0.001) * select(1.0, G.cockpit[2].z, kind() == 0u || kind() == 9u); k = mix(0.05, 0.01, night); }
+        // The Bonanza's red gear-in-transit light (bonanza/cabin.rs LAMP_GEAR_TRANSIT).
+        case 20u: { on = step(0.001, P4.z) * step(P4.z, 0.999) * G.cockpit[2].z; k = mix(0.05, 0.01, night); }
         // Formation light strips: pale panels by day, a soft green glow with the navigation lights at night.
         case 9u: { on = step(999.0, P5.x); k = 0.012 * night; }
         default: { on = 1.0; k = 0.004; }
@@ -2084,6 +2815,13 @@ fn surface(in: VOut) -> Shaded {
         }
         break;
       }
+      if (kind() == 11u) {
+        // C-130: a T56's tailpipe, heat-tinted stainless steel streaked with soot.
+        rough = 0.45;
+        albedo = mix(vec3f(0.34, 0.31, 0.28), vec3f(0.09, 0.085, 0.08), sat(fine.r * 0.6 + 0.25)) * (0.75 + 0.4 * ns.g);
+        albedo = mix(albedo, vec3f(0.30, 0.18, 0.10), smoothstep(0.55, 0.8, ns.b) * 0.4);
+        break;
+      }
       if (kind() == 1u) {
         // A turbofan's nozzle and plug: heat-blued steel, darker toward the outlet.
         rough = 0.4;
@@ -2130,19 +2868,33 @@ fn surface(in: VOut) -> Shaded {
       albedo = vec3f(0.01);
       rough = 0.05;
       let did = u32(in.mat.w + 0.5);
-      if (did >= 60u) {
+      // (a shader specialised to one kind keeps only its own cockpit's screens: the
+      // range is picked per pixel, so without the kind test every deck stays reachable.)
+      if (did >= 100u && (KIND == 99u || KIND == 12u || KIND == 13u)) {
+        // The A350's (and the A320's) six display units, standby, FCU, EFIS and RMP windows (deck350.wgsl).
+        emit = display350(did, in.uv, duv) * G.sun_dir.w * mix(0.07, 0.01, night);
+        albedo = vec3f(0.010, 0.011, 0.013);
+        rough = 0.1;
+        ssr = 0.3;
+      } else if (did >= 60u && did < 100u && (KIND == 99u || KIND == 9u)) {
         // The G650's PlaneView displays, SMCs, MCDUs and readouts (deck650.wgsl).
         emit = display650(did, in.uv, duv) * G.sun_dir.w * mix(0.07, 0.01, night);
         albedo = vec3f(0.010, 0.011, 0.013);
         rough = 0.1;
         ssr = 0.3;
-      } else if (did >= 40u) {
+      } else if (did >= 40u && did < 48u && kind() == 4u && (KIND == 99u || KIND == 4u)) {
+        // The Raptor's colour LCDs and ICP windows (pit18.wgsl `display22`).
+        emit = display22(did, in.uv, duv) * G.sun_dir.w * mix(0.06, 0.009, night);
+        albedo = vec3f(0.010, 0.011, 0.012);
+        rough = 0.1;
+        ssr = 0.3;
+      } else if (did >= 40u && (KIND == 99u || KIND == 2u || KIND == 3u || KIND == 4u || KIND == 7u)) {
         // The Hornet's DDIs, AMPCD, UFC windows and IFEI (pit18.wgsl).
         emit = display18(did, in.uv, duv) * G.sun_dir.w * mix(0.06, 0.009, night);
         albedo = vec3f(0.010, 0.012, 0.012);
         rough = 0.1;
         ssr = 0.3;
-      } else if (did >= 20u) {
+      } else if (did >= 20u && (KIND == 99u || KIND == 1u)) {
         // The 747's CRTs: bright enough by day, turned down at night.
         emit = display747(did, in.uv, duv) * G.sun_dir.w * mix(0.07, 0.01, night);
         albedo = vec3f(0.012, 0.014, 0.016);
@@ -2171,6 +2923,15 @@ fn surface(in: VOut) -> Shaded {
     rough = 0.9;
     ssr = 0.0;
   }
+  // The A320's finishes (skin320.wgsl), in its specialised shader only (see relief320 above).
+  if (KIND == 13u) {
+    let m3 = mat320(Finish320(albedo, rough, spec_k, metal), in.col.rgb, id, pt, L, in.Nl, rel, px);
+    albedo = m3.c;
+    rough = m3.rough;
+    spec_k = m3.spec_k;
+    metal = m3.metal;
+  }
+
   // Damage. The inside of a torn skin: primer, stringers and ribs, no paint.
   let exterior = pt == P_WING || pt == P_TAIL || pt == P_CTRL || pt == P_FUSE || pt == P_COWL;
   if (torn() && back && exterior) {
@@ -2234,16 +2995,21 @@ fn surface(in: VOut) -> Shaded {
   let spec = l.sun * ggx(max(dot(N, H), 0.0), a) * vis(ndv, ndl, a) * Fs * ndl * sh * spec_k;
   // Inside the cabin, light bounces around off every surface: a fill that the
   // occlusion term alone would miss.
-  var inside = step(abs(L.x), 0.58) * step(-1.42, L.z) * step(L.z, 1.5) * step(L.y, 0.62) * select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE && pt != P_COWL);
+  // (a box round the cessna's cabin; kinds 10 and up are not shaped like it)
+  var inside = step(abs(L.x), 0.58) * step(-1.42, L.z) * step(L.z, 1.5) * step(L.y, 0.62) * select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE && pt != P_COWL && kind() < 10u);
   if (kind() == 1u) { inside = step(abs(L.x), 2.2) * step(-29.0, L.z) * step(L.z, -22.4) * step(1.9, L.y) * select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE); }
   // The Hornet's cockpit tub, under its canopy.
   if (kind() == 2u) { inside = step(abs(L.x), 0.56) * step(-6.2, L.z) * step(L.z, -3.1) * step(0.0, L.y) * select(0.0, 1.0, pt != P_HORNET); }
   if (kind() == 3u) { inside = step(abs(L.x), F4_TUB.x) * step(F4_TUB.z, L.z) * step(L.z, F4_TUB.w) * step(F4_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
   if (kind() == 4u) { inside = step(abs(L.x), F22_TUB.x) * step(F22_TUB.z, L.z) * step(L.z, F22_TUB.w) * step(F22_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
   if (kind() == 6u) { inside = step(abs(L.x), CONCORDE_TUB.x) * step(CONCORDE_TUB.z, L.z) * step(L.z, CONCORDE_TUB.w) * step(CONCORDE_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
+  // C-130: the flight deck envelope (c130::dims DECK_*: floor, forward limit, aft bulkhead).
+  if (kind() == 11u) { inside = step(abs(L.x), C130_DECK.x) * step(C130_DECK.z, L.z) * step(L.z, C130_DECK.w) * step(C130_DECK.y, L.y) * select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE); }
   if (kind() == 9u) { inside = step(abs(L.x), G650_TUB.x) * step(G650_TUB.z, L.z) * step(L.z, G650_TUB.w) * step(G650_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
-  if (kind() == 8u) { inside = step(abs(L.x), 0.56) * step(-0.62, L.z) * step(L.z, 1.66) * step(L.y, 0.62) * select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE && pt != P_COWL); }
+  if (kind() == 8u) { inside = step(abs(L.x), 0.59) * step(-0.69, L.z) * step(L.z, 1.12) * step(L.y, 0.62) * select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE && pt != P_COWL); }
   if (kind() == 10u) { inside = step(abs(L.x), 0.58) * step(-1.11, L.z) * step(L.z, 2.69) * step(-0.5, L.y) * step(L.y, 0.78) * select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE && pt != P_COWL && pt != P_WING); }
+  if (kind() == 12u) { inside = step(abs(L.x), A350_TUB.x) * step(A350_TUB.z, L.z) * step(L.z, A350_TUB.w) * step(A350_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
+  if (kind() == 13u) { inside = step(abs(L.x), A320_TUB.x) * step(A320_TUB.z, L.z) * step(L.z, A320_TUB.w) * step(A320_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
   if (kind() == 7u) { inside = step(abs(L.x), SR71_TUB.x) * step(SR71_TUB.z, L.z) * step(L.z, SR71_TUB.w) * step(SR71_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
   // (a downloaded aircraft has no cabin of ours where its own model is)
   if (id == M_TEX) { inside = 0.0; }
@@ -2267,6 +3033,28 @@ fn surface(in: VOut) -> Shaded {
   // enough to make out the panel and glareshield (from outside too, through
   // the windows), still well under the displays.
   c += albedo * vec3f(1.0, 0.62, 0.38) * G.sun_dir.w * 0.0045 * night * inside * ao;
+  // Cockpit-only gaze-adaptive luminance: as the pilot looks into a dark
+  // cockpit (desktop or VR), dark interior surfaces subtly adapt in luminance
+  // the way human dark-adaptation works, without affecting the outside world
+  // or blowing out sunlit panels and self-lit displays.
+  if (inside > 0.5 && G.pit_adapt.w > 0.001 && O.glow.x < 0.001 && dot(in.P, in.P) < 25.0) {
+    let exp_now = max(G.time.z * 1.6, 1e-4);
+    let lum_disp = luma(c) * exp_now;
+    let dark_need = 1.0 - smoothstep(0.015, 0.24, lum_disp);
+    let gaze_w = 0.65 + 0.35 * smoothstep(-0.2, 0.85, dot(V, G.pit_adapt.xyz));
+    let ak = G.pit_adapt.w * gaze_w * dark_need;
+    if (ak > 0.001) {
+      c *= 1.0 + ak * 1.5;
+      if (id != M_DISPLAY) {
+        let shape = 0.32 + 0.48 * ndv + 0.20 * (0.5 + 0.5 * dot(N, l.upn));
+        let ao_soft = 0.28 + 0.72 * sqrt(sat(ao));
+        let fres = 0.035 * (0.35 + 0.65 * pow(1.0 - ndv, 2.5));
+        let refl = albedo * (1.0 - metal * 0.5) * 0.45 + vec3f((1.0 - metal * 0.3) * 0.022 + fres);
+        let tint = mix(vec3f(0.98, 0.99, 1.0), vec3f(0.90, 0.94, 1.0), night);
+        c += tint * refl * (0.60 * ak * shape * ao_soft / exp_now);
+      }
+    }
+  }
   c += emit;
   // Embers along the charred edges while it burns.
   let ember = smoothstep(0.45, 0.7, cn.b) * smoothstep(0.2, 0.6, char) * O.glow.x;
@@ -2548,6 +3336,7 @@ fn tex_glass(in: VOut) -> vec4f {
   let l = light_at(in.P);
   let sh = shadow_at(in.P, N);
   let Ls = G.sun_dir.xyz;
+  if (id == M_PROPDISC && kind() == 11u) { return propdisc_c130(in, l.sun * max(dot(N, Ls), 0.0) * sh / PI + l.amb * 0.8, px); }
   if (id == M_PROPDISC) {
     // The blur of the spinning blades: their share of each ring, a slow
     // shutter beat, painted tips showing as a ring.
@@ -2571,6 +3360,8 @@ fn tex_glass(in: VOut) -> vec4f {
   // The Hornet's HUD combiner: the symbology, focused at infinity. (The
   // combiner's top is at 1.045; the canopy passes over it from 1.13 up.)
   if (kind() == 2u && in.L.y > 0.86 && in.L.y < 1.06 && abs(in.L.x) < 0.1 && in.L.z > -5.3 && in.L.z < -5.15) { return hud18(in, px); }
+  // The Raptor's (f22/pit.rs HUD_BASE, `F22_HUD`).
+  if (kind() == 4u && abs(in.L.x) < F22_HUD[0] && in.L.y > F22_HUD[1] && in.L.y < F22_HUD[2] && in.L.z > F22_HUD[3] && in.L.z < F22_HUD[4]) { return hud22(in, px); }
   let d = window(in.L);
   let cov = 1.0 - smoothstep(-px, px, d);
   if (cov <= 0.0) { discard; }
@@ -2586,9 +3377,13 @@ fn tex_glass(in: VOut) -> vec4f {
   if (kind() == 3u) { in_cabin = from_inside && abs(eye_l.x) < F4_CABIN[0] && eye_l.y > F4_CABIN[1] && eye_l.y < F4_CABIN[2] && eye_l.z > F4_CABIN[3] && eye_l.z < F4_CABIN[4]; }
   if (kind() == 4u) { in_cabin = from_inside && abs(eye_l.x) < F22_CABIN[0] && eye_l.y > F22_CABIN[1] && eye_l.y < F22_CABIN[2] && eye_l.z > F22_CABIN[3] && eye_l.z < F22_CABIN[4]; }
   if (kind() == 6u) { in_cabin = from_inside && abs(eye_l.x) < CONCORDE_CABIN[0] && eye_l.y > CONCORDE_CABIN[1] && eye_l.y < CONCORDE_CABIN[2] && eye_l.z > CONCORDE_CABIN[3] && eye_l.z < CONCORDE_CABIN[4]; }
+  // C-130: the eye inside the flight deck envelope.
+  if (kind() == 11u) { in_cabin = from_inside && abs(eye_l.x) < C130_DECK.x && eye_l.y > C130_DECK.y && eye_l.y < C130_DECK_TOP && eye_l.z > C130_DECK.z && eye_l.z < C130_DECK.w; }
   if (kind() == 9u) { in_cabin = from_inside && abs(eye_l.x) < G650_CABIN[0] && eye_l.y > G650_CABIN[1] && eye_l.y < G650_CABIN[2] && eye_l.z > G650_CABIN[3] && eye_l.z < G650_CABIN[4]; }
-  if (kind() == 8u) { in_cabin = from_inside && abs(eye_l.x) < 0.56 && eye_l.y > -0.52 && eye_l.y < 0.62 && eye_l.z > -0.62 && eye_l.z < 1.66; }
+  if (kind() == 8u) { in_cabin = from_inside && abs(eye_l.x) < 0.59 && eye_l.y > -0.52 && eye_l.y < 0.62 && eye_l.z > -0.69 && eye_l.z < 1.12; }
   if (kind() == 10u) { in_cabin = from_inside && abs(eye_l.x) < 0.58 && eye_l.y > -0.46 && eye_l.y < 0.78 && eye_l.z > -1.1 && eye_l.z < 2.7; }
+  if (kind() == 12u) { in_cabin = from_inside && abs(eye_l.x) < A350_CABIN[0] && eye_l.y > A350_CABIN[1] && eye_l.y < A350_CABIN[2] && eye_l.z > A350_CABIN[3] && eye_l.z < A350_CABIN[4]; }
+  if (kind() == 13u) { in_cabin = from_inside && abs(eye_l.x) < A320_CABIN[0] && eye_l.y > A320_CABIN[1] && eye_l.y < A320_CABIN[2] && eye_l.z > A320_CABIN[3] && eye_l.z < A320_CABIN[4]; }
   if (kind() == 7u) { in_cabin = from_inside && abs(eye_l.x) < SR71_CABIN[0] && eye_l.y > SR71_CABIN[1] && eye_l.y < SR71_CABIN[2] && eye_l.z > SR71_CABIN[3] && eye_l.z < SR71_CABIN[4]; }
   let wind = abs(in.Nl.x) < 0.5;
   let tb = select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), wind);
@@ -2607,6 +3402,15 @@ fn tex_glass(in: VOut) -> vec4f {
   let H = normalize(Ls - V);
   let ndl = max(dot(N, Ls), 0.0);
   let glint = l.sun * ggx(max(dot(N, H), 0.0), 0.02) * vis(max(ndv, 1e-3), ndl, 0.02) * ndl * sh * (0.04 + 0.96 * pow(1.0 - max(dot(-V, H), 0.0), 5.0));
+  // Exterior laminated flight-deck glazing. Fine acrylic scratches and
+  // individual dirt samples alias across these panes in the orbit camera.
+  if (((kind() == 12u && in.L.z < -25.93) || (kind() == 13u && in.L.z < -11.99)) && !in_cabin) {
+    // Opposite panes share this transparent draw and have no depth writes.
+    // From outside, shade the near sheet once at each covered pixel.
+    if (from_inside) { discard; }
+    let transmission = 0.14 * (1.0 - F);
+    return vec4f((env * F + glint) * cov, (1.0 - transmission) * cov);
+  }
   // Dust, smudges, grime along the edges and bugs low on the windshield; they
   // light up when you look toward the sun.
   let L = in.L;
@@ -2638,7 +3442,7 @@ fn tex_glass(in: VOut) -> vec4f {
       haze += spots * 0.05;
     }
   }
-  let bugs = smoothstep(0.86, 0.9, nz(L * 12.0).a) * step(L.z, -1.25) * smoothstep(0.55, 0.2, L.y) * select(1.0, 0.0, kind() == 1u || kind() == 6u || kind() == 9u) * (1.0 - smoothstep(0.002, 0.008, px));
+  let bugs = smoothstep(0.86, 0.9, nz(L * 12.0).a) * step(L.z, -1.25) * smoothstep(0.55, 0.2, L.y) * select(1.0, 0.0, kind() == 1u || kind() == 6u || kind() == 9u || kind() == 12u) * (1.0 - smoothstep(0.002, 0.008, px));
   let toward = pow(max(dot(V, Ls), 0.0), 6.0);
   let lit = l.sun * sh * (0.15 + 2.5 * toward) + l.amb * 0.6;
   var rgb = env * F + glint + haze * lit * 0.35 + vec3f(0.05, 0.04, 0.02) * bugs * (l.amb + l.sun * sh * 0.2);
@@ -2650,6 +3454,11 @@ fn tex_glass(in: VOut) -> vec4f {
   if (kind() == 4u && !in_cabin) {
     rgb += env * (0.10 + 0.25 * F) * vec3f(1.0, 0.76, 0.40);
     trans *= 0.80;
+  }
+  // The Robin's big bubble is faintly smoked: from outside it reads as glass, not as an open cockpit.
+  if (kind() == 8u && !in_cabin) {
+    rgb += env * 0.03;
+    trans *= 0.74;
   }
   // Hairline scratches from years of wiping, fixed in the plastic. Each one
   // scatters sunlight only when it lies across the line to the sun, so the
@@ -2727,11 +3536,11 @@ fn tex_glass(in: VOut) -> vec4f {
     // (The Raptor's coated one: amber.)
     if (kind() == 4u) { tint = vec3f(0.96, 0.91, 0.78); }
     // (Concorde's is laminated and heated like the 747's.)
-    if (kind() == 6u || kind() == 9u) { tint = vec3f(0.93, 0.965, 0.955); }
+    if (kind() == 6u || kind() == 9u || kind() == 11u || kind() == 12u || kind() == 13u) { tint = vec3f(0.93, 0.965, 0.955); }
     let edge = 1.0 - smoothstep(0.0, 0.08, -d);
     let curve = select(0.0, smoothstep(0.12, 0.45, abs(in.Nl.x)), wind);
     // (The 747's laminated glass is far flatter than formed acrylic: a faint waviness only.)
-    let bend = select(glass_bend(g2, edge, curve), glass_bend(g2 * 0.6, 0.0, 0.0) * 0.18, kind() == 1u || kind() == 6u || kind() == 9u);
+    let bend = select(glass_bend(g2, edge, curve), glass_bend(g2 * 0.6, 0.0, 0.0) * 0.18, kind() == 1u || kind() == 6u || kind() == 9u || kind() == 11u || kind() == 12u || kind() == 13u);
     let dw = (O.model * vec4f(tb * bend.x + bb * bend.y, 0.0)).xyz;
     var seen = textureLoad(t_scene, vec2i(in.clip.xy), 0).rgb;
     let cp = G.view_proj * vec4f(V + dw, 0.0);
@@ -2773,6 +3582,7 @@ fn tex_glass(in: VOut) -> vec4f {
       // over curved glass bends the streams rather than shearing them apart.
       var lr = L - vec3f(0.0, 0.4, -1.3);
       if (kind() == 1u) { lr = L - vec3f(0.0, 4.0, -26.5); }
+      if (kind() == 11u) { lr = L - vec3f(0.0, 0.55, -9.3); } // C-130
       if (kind() == 2u) { lr = L - vec3f(0.0, 1.0, -4.6); }
       if (side_w < 1.0) { wa = rain_water(vec2f(dot(lr, tw), dot(lr, bw)), select(vec2f(0.0, 1.0), normalize(fw), length(fw) > 0.05), gt, edge_r, px); }
       if (side_w > 0.0) { ws = rain_water(vec2f(dot(lr, ts), dot(lr, bs)), select(vec2f(1.0, 0.0), normalize(fs), length(fs) > 0.05), gt, edge_r, px); }
@@ -2838,6 +3648,11 @@ fn tex_glass(in: VOut) -> vec4f {
     }
     return vec4f((rgb + seen * trans * tint) * cov, cov);
   }
+  // (Seen from outside by day an airliner's flight deck is dark beside the
+  // sky; here it is lit as brightly as the skin round it, so through the
+  // A350's thick, tinted, heated windshield it showed up grey and busy: let
+  // less of it through, and the glass reads dark, mirroring the sky.)
+  if (kind() == 12u || (kind() == 13u && !in_cabin)) { trans *= 0.35; }
   let alpha = 1.0 - trans;
   return vec4f(rgb * cov, alpha * cov);
 }
@@ -2855,22 +3670,18 @@ fn sd_rbox(p: vec2f, h: vec2f, r: f32) -> f32 {
   let q = abs(p) - h + vec2f(r);
   return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
-// The flight deck windows; matches b747::window.
+// The flight deck windows; matches b747::window (the outlines are explained there).
+// The windshield in the front view (|x|, y), cut off behind by the post to the
+// No. 2 window; the side windows in the side view (d, y); all less 5 cm corners.
 fn window747(p: vec3f) -> f32 {
   let d = p.z + 31.6;
   if (d < 3.9 || d > 6.7 || p.y < 2.0) { return 1.0; }
-  var best = 1.0;
-  if (d < 5.45) {
-    let ws = array<vec2f, 5>(vec2f(0.13, 3.18), vec2f(1.08, 2.94), vec2f(1.20, 3.05), vec2f(0.84, 3.49), vec2f(0.13, 3.81));
-    best = max(sd_poly(vec2f(abs(p.x), p.y), ws, 5) - 0.06, d - 5.26);
-  }
-  let th = atan2(abs(p.x), p.y - 0.3);
-  for (var i = 0; i < 2; i++) {
-    let v = WIN747_BAYS[i];
-    var q = vec2f(abs(d - (v.x + v.y) * 0.5) - (v.y - v.x) * 0.5, (abs(th - (v.z + v.w) * 0.5) - (v.w - v.z) * 0.5) * 3.4);
-    q += vec2f(0.06);
-    best = min(best, length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - 0.06);
-  }
+  let ws = array<vec2f, 5>(vec2f(0.12, 3.34), vec2f(1.60, 3.34), vec2f(1.30, 3.76), vec2f(0.12, 3.76), vec2f(0.0));
+  let post = (d - 5.22 - 0.59 * (p.y - 3.30)) / sqrt(1.0 + 0.59 * 0.59);
+  var best = max(sd_poly(vec2f(abs(p.x), p.y), ws, 4) - 0.05, post);
+  let q = vec2f(d, p.y);
+  best = min(best, sd_poly(q, array<vec2f, 5>(vec2f(5.399, 3.37), vec2f(5.75, 3.37), vec2f(5.75, 3.76), vec2f(5.629, 3.76), vec2f(0.0)), 4) - 0.05);
+  best = min(best, sd_poly(q, array<vec2f, 5>(vec2f(5.92, 3.30), vec2f(6.31, 3.30), vec2f(6.31, 3.76), vec2f(5.92, 3.76), vec2f(0.0)), 4) - 0.05);
   return best;
 }
 // The gear wells; matches b747::well.
@@ -2883,6 +3694,649 @@ fn well747(p: vec3f) -> f32 {
   d = min(d, sd_box2(q, vec4f(3.0, 5.75, 1.6, 2.24)));
   d = min(d, seg_d(q, vec2f(0.85, 5.75), vec2f(-0.30, 2.75)) - 0.36);
   return d + 0.005;
+}
+// ---------------------------------------------------------------- C-130 (kind 10)
+// C-130: its frame (c130::dims ZN, YG: the drawing's nose and ground), the
+// flight deck windows (dims::WINDOWS: view 0 front (|x|, h) gated by d,
+// 1 side (d, h) gated by |x|, 2 top (d, |x|) gated by h; WIN_R) and the
+// flight deck envelope (dims DECK_*: |x|, floor y, forward z, aft z; ceiling
+// y). Keep in step with c130/dims.rs (its test `shader_matches` checks).
+const C130_ZN = 12.1;
+const C130_YG = 2.7;
+const C130_WIN_R = 0.035;
+const C130_WINP = array<vec4f, 18>(
+  vec4f(0.07, 3.4, 0.68, 3.4), vec4f(0.66, 4.0, 0.07, 4.04),
+  vec4f(0.76, 3.4, 1.16, 3.4), vec4f(1.13, 3.8, 0.76, 3.96),
+  vec4f(0.66, 3.07, 0.98, 3.07), vec4f(0.98, 3.31, 0.7, 3.31),
+  vec4f(2.88, 4.02, 3.24, 4.02), vec4f(3.24, 4.25, 2.92, 4.25),
+  vec4f(3.32, 4.02, 3.68, 4.02), vec4f(3.68, 4.25, 3.32, 4.25),
+  vec4f(2.72, 3.47, 3.12, 3.47), vec4f(3.12, 3.88, 2.76, 3.88),
+  vec4f(3.2, 3.47, 3.68, 3.47), vec4f(3.68, 3.88, 3.2, 3.88),
+  vec4f(2.14, 2.5, 2.42, 2.48), vec4f(2.42, 3.06, 2.14, 3.08),
+  vec4f(2.5, 2.48, 2.8, 2.46), vec4f(2.8, 3.04, 2.5, 3.06)
+);
+const C130_WINK = array<vec4f, 9>(
+  vec4f(0.0, 1.55, 2.7, 0.0),
+  vec4f(0.0, 1.55, 2.7, 0.0),
+  vec4f(0.0, 1.55, 2.7, 0.0),
+  vec4f(1.0, 0.7, 0.0, 0.0),
+  vec4f(1.0, 0.7, 0.0, 0.0),
+  vec4f(1.0, 1.0, 0.0, 0.0),
+  vec4f(1.0, 1.0, 0.0, 0.0),
+  vec4f(1.0, 0.5, 0.0, 0.0),
+  vec4f(1.0, 0.5, 0.0, 0.0)
+);
+const C130_DECK = vec4f(1.95, -0.2, -10.36, -5.15);
+const C130_DECK_TOP = 1.9;
+// C-130: the flight deck windows; matches c130::dims::window.
+fn window_c130(p: vec3f) -> f32 {
+  let d = p.z + C130_ZN;
+  let h = p.y + C130_YG;
+  let ax = abs(p.x);
+  if (d < 1.5 || d > 4.0 || h < 1.3) { return 1.0; }
+  var best = 1.0;
+  for (var i = 0; i < 9; i++) {
+    let k = C130_WINK[i];
+    var q = vec2f(d, ax);
+    var on = h > k.y;
+    if (k.x < 0.5) { q = vec2f(ax, h); on = d >= k.y && d <= k.z; }
+    else if (k.x < 1.5) { q = vec2f(d, h); on = ax > k.y; }
+    if (on) {
+      let a = C130_WINP[2 * i];
+      let b = C130_WINP[2 * i + 1];
+      best = min(best, sd_poly(q, quad(a.xy, a.zw, b.xy, b.zw), 4) - C130_WIN_R);
+    }
+  }
+  return best;
+}
+// C-130: the gear wells' openings (nose; main, in the sponsons); matches c130::dims::well.
+fn well_c130(p: vec3f) -> f32 {
+  var d = 1.0;
+  if (p.y < -1.4) { d = min(d, sd_box2(vec2f(p.z, p.x), vec4f(-10.12, -8.02, -0.45, 0.45))); }
+  if (p.y < -1.6) { d = min(d, sd_box2(vec2f(p.z, abs(p.x)), vec4f(-0.415, 2.735, 1.66, 2.52))); }
+  return d + 0.005;
+}
+// ---------------------------------------------------------------- C-130 paint, surface detail, weather
+// The schemes (c130::paint::LIVERIES, style in PT.a.w; see there for what
+// is real and what is made up): 0 the USAF's overall AMC grey with
+// low-visibility markings, 1 European One camouflage, 2 Orivante Cargo
+// (fictional), 3 a high-visibility rescue scheme (fictional). Everything
+// here is keyed on the body-frame position L, not the mesh's uvs, through
+// these copies of c130::dims (each named after the Rust constant; checked by
+// c130::paint's test `shader_mirrors_dims`). d: distance back from the
+// nose, h: height above the ground (as in dims.rs).
+const C130P_D = vec4f(1.75, 6.95, 19.45, 29.79);        // dims D_RADOME, D_DECK, D_RAMP, D_TAIL
+const C130P_RADOME = vec3f(2.45, 1.4, 3.05);             // dims RADOME_JOINT
+const C130P_FUSE_H = vec3f(4.68, 2.42, 0.55);            // dims FUSE_TOP_H, FUSE_MID_H, FUSE_BOT_H
+const C130P_FUSE_HALF_W = 2.16;                          // dims FUSE_HALF_W
+const C130P_WING = vec4f(10.8808, 4.8768, 2.54, 20.205); // dims LE0_D, CR, CT, SPAN
+const C130P_TAPER_X = 5.588;
+const C130P_WING_ROOT = vec3f(2.16, 4.46, 0.043661);    // dims WING_ROOT_X, WING_ROOT_H, DIHEDRAL
+const C130P_FLAPS = vec4f(2.25, 13.55, 0.7, 0.75);      // dims FLAP_IB[0], FLAP_OB[1], XF_FLAP, XF_AIL
+const C130P_AILERON = vec2f(13.65, 19.7);               // dims AILERON
+const C130P_ENG0 = vec3f(4.98, 3.8, 8.47);              // dims ENG[0]: span station, height, propeller plane d
+const C130P_ENG1 = vec3f(10.3, 4.03, 8.65);             // dims ENG[1]
+const C130P_NAC = vec2f(0.66, 0.95);                    // dims NAC_R, SPINNER_L
+const C130P_EXHAUST = vec4f(0.5, 0.42, 12.15, 12.3);    // dims EXHAUST_OFF (out, up), EXHAUST_D (inboard, outboard)
+const C130P_EXT_TANK = vec4f(7.64, 3.15, 9.4, 7.6);      // dims EXT_TANK: span station, height, nose d, length
+const C130P_STAB = vec4f(24.65688, 27.3253, 29.3, 29.05);    // dims STAB_LE (root, tip), STAB_TE (root, tip)
+const C130P_STAB_SH = vec2f(8.025, 4.0);                // dims STAB_SPAN, STAB_H
+const C130P_FIN = vec4f(22.2, 26.7704, 28.55, 28.65);      // dims FIN_LE (root, tip), FIN_TE (root, tip)
+const C130P_FIN_H = vec3f(4.1, 7.56, 0.66);             // dims FIN_ROOT_H, FIN_H, RUDDER_HINGE
+const C130P_CREW_DOOR = vec4f(5.3, 6.2, 0.95, 2.7);     // dims CREW_DOOR (d0, d1, h0, h1), left side
+const C130P_PARA_DOOR = vec4f(17.75, 18.75, 1.1, 3.05); // dims PARA_DOOR, both sides
+const C130P_RAMP = vec4f(19.45, 22.5, 26.0, 1.6);       // dims D_RAMP, RAMP_TIP_D, AFT_DOOR_END_D, RAMP_HALF_W
+const C130P_SPON = vec4f(9.9, 17.2, 2.66, 2.7);         // dims SPON_D, SPON_XO, SPON_TOP_H
+const C130P_GEAR = vec4f(2.17, 0.24, 0.508, 0.33);      // dims TRACK / 2, NOSE_WHEEL_X, MAIN_TYRE_W, NOSE_TYRE_W
+// The skin's circumferential butt joints (d) [est, from photographs and the
+// 20 in frame pitch], except the radome's (D_RADOME: the first, which
+// follows the joint's curve, c130_joint), FS 245 (D_DECK) and the ramp
+// hinge, FS 737 (D_RAMP); the overhead escape hatches (d) [est]; the
+// fuselage's lap joints (angle round the section from the crown) [est].
+const C130P_BUTTS = array<f32, 11>(1.75, 4.2, 6.95, 10.0, 13.05, 16.1, 19.45, 21.6, 24.0, 26.4, 28.5);
+const C130P_HATCH = vec3f(5.6, 9.3, 17.9);
+const C130P_LAPS = vec4f(0.42, 1.15, 1.95, 2.62);
+// The paints when no scheme was sent (another type's uniform): AMC grey.
+const C130_AMC = vec3f(0.138, 0.15, 0.159);
+const C130_GUNSHIP = vec3f(0.076, 0.089, 0.093);
+const C130_INK = vec3f(0.014);
+
+// Chord, leading edge (d) and the chord line's height (h) at span station x
+// and chord fraction f (dims chord, le_d, wing_sect: 2°30' of dihedral
+// outboard of the root, 3° of incidence washing out to the tip).
+fn c130_outer(x: f32) -> f32 { return sat((abs(x) - C130P_TAPER_X) / (C130P_WING.w - C130P_TAPER_X)); }
+fn c130_chord(x: f32) -> f32 { return C130P_WING.y - (C130P_WING.y - C130P_WING.z) * c130_outer(x); }
+fn c130_le(x: f32) -> f32 { return C130P_WING.x + 0.25 * (C130P_WING.y - c130_chord(x)); }
+fn c130_wing_h(x: f32, f: f32) -> f32 {
+  let ax = abs(x);
+  let ym = C130P_WING_ROOT.y + C130P_WING_ROOT.z * max(ax - C130P_TAPER_X, 0.0);
+  let inc = radians(3.0 * (1.0 - c130_outer(ax)));
+  return ym + sin(inc) * c130_chord(ax) * (0.5 - f);
+}
+// Height of the fuselage section's widest point along it (dims FUSE's mid
+// column: the nose's, the constant section's, the tail cone sweeping up).
+fn c130_mid_h(d: f32) -> f32 { return 2.21 + 0.21 * smoothstep(0.0, 6.5, d) + max(d - C130P_D.z, 0.0) * 0.134; }
+// Which part a point is on: 0 the fuselage (with the sponsons, radome, ramp
+// and doors), 1 a wing (flaps, ailerons, pylons), 2 a nacelle or external
+// tank, 3 the fin and rudder, 4 the tailplane and elevators.
+fn c130_part(L: vec3f, pt: u32) -> u32 {
+  let d = L.z + C130_ZN;
+  let h = L.y + C130_YG;
+  let ax = abs(L.x);
+  // (A cowling pattern out on the wing is a nacelle's too.)
+  if (pt == P_NACELLE || (pt == P_COWL && ax > C130P_FUSE_HALF_W + 0.5)) { return 2u; }
+  if (pt == P_WING) { return 1u; }
+  if (pt == P_TAIL || pt == P_CTRL) {
+    if (d > C130P_FIN.x - 0.5 && h > C130P_FIN_H.x - 0.3) { return select(4u, 3u, ax < 0.6 && h > C130P_FIN_H.x + 0.02); }
+    if (pt == P_CTRL && d < C130P_RAMP.x - 0.5) { return 1u; }
+    if (pt == P_TAIL) { return 4u; }
+    return 0u;
+  }
+  // (Unpatterned paint: the tanks' pylons under the wing; the radome.)
+  if (ax > C130P_FUSE_HALF_W + 0.8 && h > 2.8) { return 1u; }
+  return 0u;
+}
+// The upper surface of a wing (above its chord line).
+fn c130_upper(L: vec3f) -> bool {
+  let ax = abs(L.x);
+  let f = (L.z + C130_ZN - c130_le(ax)) / c130_chord(ax);
+  return L.y + C130_YG > c130_wing_h(ax, f);
+}
+// A five-pointed star of point radius r, point up (iq's sdStar5).
+fn c130_star(p0: vec2f, r: f32) -> f32 {
+  let k1 = vec2f(0.809016994, -0.587785252);
+  let k2 = vec2f(-k1.x, k1.y);
+  var p = vec2f(abs(p0.x), p0.y);
+  p -= 2.0 * max(dot(k1, p), 0.0) * k1;
+  p -= 2.0 * max(dot(k2, p), 0.0) * k2;
+  p.x = abs(p.x);
+  p.y -= r;
+  let ba = 0.382 * vec2f(-k1.y, k1.x) - vec2f(0.0, 1.0);
+  let t = clamp(dot(p, ba) / dot(ba, ba), 0.0, r);
+  return length(p - ba * t) * sign(p.y * ba.x - p.x * ba.y);
+}
+// The USAF star and bar, its disc of radius R centred on q = 0, the star's
+// point to +q.y; the bars a disc's radius either side, half as tall, their
+// tops level with the star's upper arms. (x: disc and bars, y: the star.)
+fn c130_insignia(q: vec2f, R: f32) -> vec2f {
+  let bars = sd_box2(q, vec4f(-2.0 * R, 2.0 * R, -0.191 * R, 0.309 * R));
+  return vec2f(min(length(q) - R, bars), c130_star(q, R));
+}
+// Where the schemes put it: on the aft fuselage behind the paratroop doors,
+// and on the upper left and lower right wing outboard of the engines (seen
+// from above / below, the star's point forward). Signed distances, or 1e3.
+fn c130_insignia_at(L: vec3f, part: u32) -> vec2f {
+  let d = L.z + C130_ZN;
+  let h = L.y + C130_YG;
+  let ax = abs(L.x);
+  if (part == 0u && ax > 1.0 && abs(d - 20.7) < 1.3 && abs(h - 2.9) < 0.7) { return c130_insignia(vec2f(d - 20.7, h - 2.9), 0.5); }
+  if (part == 1u && abs(ax - 15.6) < 1.7) {
+    let dc = c130_le(15.6) + 0.45 * c130_chord(15.6);
+    if (c130_upper(L) == (L.x < 0.0)) { return c130_insignia(vec2f(ax - 15.6, dc - d), 0.7); }
+  }
+  return vec2f(1e3);
+}
+// The radome (forward of its joint), the flat black anti-glare panel on the
+// nose ahead of the windshield, and a line on the fuselage's sides in the
+// inboard propellers' plane: coverage.
+// How far aft of the radome's joint (d) a point at height h is (dims
+// radome_joint_d: upright, then curving forward over the top).
+fn c130_joint(d: f32, h: f32) -> f32 {
+  let u = sat((h - C130P_RADOME.x) / (C130P_RADOME.z - C130P_RADOME.x));
+  return d - (C130P_D.x - (C130P_D.x - C130P_RADOME.y) * u * u);
+}
+fn c130_radome(d: f32, h: f32, aa: f32) -> f32 { return smoothstep(aa, -aa, c130_joint(d, h)); }
+// (From the radome's joint up to the windshield's top frame, out to its
+// corner panes: dims WINDOWS[0..2], about 4.04 m high and 1.2 m out.)
+fn c130_antiglare(d: f32, h: f32, ax: f32, aa: f32) -> f32 {
+  let e = max(max(3.0 - h, max(h - 4.1, ax - 1.25 + max(h - 3.75, 0.0) * 0.8)), max(-c130_joint(d, h), d - 2.7));
+  return smoothstep(aa, -aa, e);
+}
+fn c130_prop_line(d: f32, h: f32, ax: f32, aa: f32) -> f32 {
+  return smoothstep(aa, -aa, abs(d - C130P_ENG0.z) - 0.05) * step(1.0, ax) * step(1.25, h) * step(h, 3.95);
+}
+// Black walkway lines on top of the wing between the fuselage and the outboard engine [est].
+fn c130_walkway(L: vec3f, aa: f32) -> f32 {
+  let ax = abs(L.x);
+  if (ax < C130P_WING_ROOT.x + 0.15 || ax > 9.6 || !c130_upper(L)) { return 0.0; }
+  let c = c130_chord(ax);
+  let x = L.z + C130_ZN - c130_le(ax);
+  return sat(aline(x - 0.17 * c, 0.02, aa) + aline(x - 0.58 * c, 0.02, aa));
+}
+// The scheme's title, on the fixed fin (a serial) or on the forward
+// fuselage's sides (a name), reading nose-first on the left; only the flown
+// type's (the uniform is shared). The name is centred 6.62 m back from the
+// nose, 3.42 m up: behind the flight deck's side windows (to d 4.75), above
+// the crew door (to h 2.70, C130P_CREW_DOOR) and the cheat line, ahead of the
+// line in the inboard propellers' plane (C130P_ENG0.z, 8.47 m); hgt up to
+// 0.5 m keeps a six-letter name, 0.34 m a fourteen-letter one, inside that.
+fn c130_fin_title(L: vec3f, aa: f32) -> f32 {
+  if (!livery_ours()) { return 0.0; }
+  return title_ink(vec2f((25.3 - (L.z + C130_ZN)) * sign(L.x), L.y + C130_YG), vec2f(0.0, 6.3), 0.30, 0.2, aa);
+}
+fn c130_side_title(L: vec3f, aa: f32, hgt: f32) -> f32 {
+  if (!livery_ours() || abs(L.x) < 1.5) { return 0.0; }
+  return title_ink(vec2f((6.62 - (L.z + C130_ZN)) * sign(L.x), L.y + C130_YG), vec2f(0.0, 3.42), hgt, 0.3, aa);
+}
+
+fn livery_c130(L: vec3f, aa: f32, pt: u32) -> vec3f {
+  let style = livery_style();
+  let part = c130_part(L, pt);
+  if (style == 1u) { return c130_euro1(L, aa, pt, part); }
+  if (style == 2u) { return c130_cargo(L, aa, pt, part); }
+  if (style == 3u) { return c130_rescue(L, aa, pt, part); }
+  // AMC grey (also every C-130 not the flown type, which has no scheme sent).
+  let sent = livery_ours() && dot(PT.a.rgb, vec3f(1.0)) > 0.0;
+  let grey = select(C130_AMC, PT.a.rgb, sent);
+  let dark = select(C130_GUNSHIP, PT.b.rgb, sent);
+  let ink = select(C130_INK, PT.c.rgb, sent);
+  let d = L.z + C130_ZN;
+  let h = L.y + C130_YG;
+  let ax = abs(L.x);
+  var c = grey;
+  let ins = c130_insignia_at(L, part);
+  c = mix(c, dark, afill(ins.x, aa) * (1.0 - afill(ins.y, aa)));
+  if (part == 0u) {
+    c = mix(c, dark, c130_radome(d, h, aa));
+    c = mix(c, ink, max(c130_antiglare(d, h, ax, aa), c130_prop_line(d, h, ax, aa)));
+  }
+  if (part == 1u) { c = mix(c, ink, c130_walkway(L, aa)); }
+  if (part == 3u && pt == P_TAIL) { c = mix(c, ink, c130_fin_title(L, aa)); }
+  return c;
+}
+
+// European One: two greens and a grey in broad bands wrapping round the
+// airframe, top and bottom alike (generated, not the real pattern drawings),
+// black markings.
+fn c130_euro1(L: vec3f, aa: f32, pt: u32, part: u32) -> vec3f {
+  let sent = livery_ours();
+  let g1 = select(vec3f(0.049, 0.073, 0.062), PT.a.rgb, sent);
+  let g2 = select(vec3f(0.074, 0.078, 0.048), PT.b.rgb, sent);
+  let gy = select(vec3f(0.061, 0.062, 0.071), PT.c.rgb, sent);
+  let ink = select(C130_INK, PT.d.rgb, sent);
+  let d = L.z + C130_ZN;
+  let h = L.y + C130_YG;
+  let ax = abs(L.x);
+  let w = 1.2 * (nz(L * 0.21).r - 0.5);
+  let f = sin(0.55 * L.z + 0.75 * L.y + 0.32 * L.x + w) + sin(0.4 * L.z - 0.65 * L.y - 0.47 * L.x + 1.9) + 0.6 * sin(0.25 * L.x - 0.85 * L.z + 0.55 * L.y + 4.1);
+  // (Sprayed: the edges a few centimetres soft.)
+  let e = 0.05 + aa;
+  var c = mix(g1, g2, smoothstep(-0.5 - e, -0.5 + e, f));
+  c = mix(c, gy, smoothstep(0.55 - e, 0.55 + e, f));
+  let ins = c130_insignia_at(L, part);
+  c = mix(c, ink, sat(aline(ins.x, 0.025, aa) + aline(ins.y, 0.025, aa) * afill(ins.x, aa)));
+  if (part == 0u) { c = mix(c, ink, max(max(c130_radome(d, h, aa), c130_antiglare(d, h, ax, aa)), c130_prop_line(d, h, ax, aa))); }
+  if (part == 1u) { c = mix(c, ink, c130_walkway(L, aa)); }
+  if (part == 3u && pt == P_TAIL) { c = mix(c, ink, c130_fin_title(L, aa)); }
+  return c;
+}
+
+// Orivante Cargo (fictional): white over light grey, a teal cheat line with a
+// coral pinstripe over it sweeping up the tail cone, the teal fin with coral
+// arcs, teal nacelles, grey wings and tailplane, the name on the forward
+// fuselage; a red line in the propellers' plane.
+fn c130_cargo(L: vec3f, aa: f32, pt: u32, part: u32) -> vec3f {
+  let sent = livery_ours();
+  let teal = select(vec3f(0.004, 0.10, 0.11), PT.a.rgb, sent);
+  let coral = select(vec3f(0.80, 0.24, 0.10), PT.b.rgb, sent);
+  let grey = select(vec3f(0.352, 0.366, 0.376), PT.c.rgb, sent);
+  let white = select(WHITE_PAINT, PT.d.rgb, sent);
+  let d = L.z + C130_ZN;
+  let h = L.y + C130_YG;
+  let ax = abs(L.x);
+  if (part == 3u) {
+    let r = length(vec2f(d - 18.0, h - 2.0));
+    let arc = sat(smoothstep(aa, -aa, abs(r - 9.6) - 0.28) + smoothstep(aa, -aa, abs(r - 10.35) - 0.09));
+    return mix(teal, coral, arc);
+  }
+  if (part == 1u || part == 4u) { return grey; }
+  if (part == 2u) { return teal; }
+  let rise = c130_mid_h(d) - C130P_FUSE_H.y;
+  var c = mix(white, grey, smoothstep(1.85 + rise + aa, 1.85 + rise - aa, h));
+  let taper = smoothstep(C130P_D.x, 3.2, d) * (1.0 - smoothstep(27.5, 29.3, d));
+  let y0 = 2.85 + rise;
+  c = mix(c, teal, smoothstep(aa, -aa, abs(h - y0) - 0.12 * taper));
+  c = mix(c, coral, smoothstep(aa, -aa, abs(h - y0 - 0.2 * taper) - 0.028 * taper));
+  c = mix(c, grey, c130_radome(d, h, aa));
+  c = mix(c, C130_INK, c130_antiglare(d, h, ax, aa));
+  c = mix(c, vec3f(0.42, 0.025, 0.02), c130_prop_line(d, h, ax, aa));
+  return mix(c, teal, c130_side_title(L, aa, 0.34));
+}
+
+// Rescue (fictional): light grey; fluorescent red-orange on the top of the
+// fin, the wing and tailplane tips and a band round the tail cone; a black
+// radome and anti-glare panel; "RESCUE" on the forward fuselage.
+fn c130_rescue(L: vec3f, aa: f32, pt: u32, part: u32) -> vec3f {
+  let sent = livery_ours();
+  let grey = select(vec3f(0.352, 0.366, 0.376), PT.a.rgb, sent);
+  let orange = select(vec3f(0.871, 0.091, 0.017), PT.b.rgb, sent);
+  let ink = select(C130_INK, PT.c.rgb, sent);
+  let d = L.z + C130_ZN;
+  let h = L.y + C130_YG;
+  let ax = abs(L.x);
+  if (part == 3u) { return mix(grey, orange, smoothstep(6.9 - aa, 6.9 + aa, h)); }
+  if (part == 4u) { return mix(grey, orange, smoothstep(5.9 - aa, 5.9 + aa, ax)); }
+  if (part == 1u) { return mix(mix(grey, orange, smoothstep(17.3 - aa, 17.3 + aa, ax)), ink, c130_walkway(L, aa)); }
+  if (part == 2u) { return grey; }
+  var c = mix(grey, orange, smoothstep(aa, -aa, abs(d - 21.2) - 0.75));
+  c = mix(c, ink, max(max(c130_radome(d, h, aa), c130_antiglare(d, h, ax, aa)), c130_prop_line(d, h, ax, aa)));
+  return mix(c, ink, c130_side_title(L, aa, 0.5));
+}
+
+// How glossy the paint is (roughness): the military schemes flat, the
+// civil ones a polyurethane gloss; the anti-glare panel flattest.
+fn sheen_c130(L: vec3f, pt: u32, aa: f32) -> f32 {
+  let style = livery_style();
+  var r = select(select(select(0.62, 0.7, style == 1u), 0.22, style == 2u), 0.32, style == 3u);
+  if (c130_part(L, pt) == 0u) {
+    let d = L.z + C130_ZN;
+    r = mix(r, 0.85, c130_antiglare(d, L.y + C130_YG, abs(L.x), aa));
+  }
+  return r;
+}
+
+// The C-130's weathering: soot from each T56's tailpipe (out of the
+// nacelle's outboard side under the wing's lower skin, c130::dims EXHAUST_*)
+// trailing back under the wing and the flaps (never on their upper
+// surfaces), oil streaks under the nacelles, hydraulic grime and brake dust
+// swept back from the main gear, grime along the ramp's hinge and the belly.
+fn weather_c130(L: vec3f, N: vec3f, base: vec3f, belly: f32, n: vec4f) -> vec4f {
+  var c = base;
+  var rough = 0.08 * belly * n.b;
+  let d = L.z + C130_ZN;
+  let h = L.y + C130_YG;
+  let ax = abs(L.x);
+  let fine = nz(vec3f(L.x * 8.0, L.y * 8.0, L.z * 0.3)).g;
+  let streak = nz(vec3f(L.x * 2.5, L.y * 2.5, L.z * 0.12)).r;
+  for (var e = 0; e < 2; e++) {
+    let eng = select(C130P_ENG0, C130P_ENG1, e == 1);
+    let ex = eng.x + C130P_EXHAUST.x;
+    let t = d - select(C130P_EXHAUST.z, C130P_EXHAUST.w, e == 1);
+    if (t > -0.3 && t < 9.0 && abs(ax - ex) < 1.6 && h > eng.y + C130P_EXHAUST.y - 1.0 && !c130_upper(L)) {
+      let tt = max(t, 0.0);
+      let spread = 0.10 + 0.08 * tt;
+      let k = exp(-pow((ax - ex - 0.04 * tt) / spread, 2.0)) * exp(-tt / 3.2) * smoothstep(-0.3, 0.05, t) * (0.5 + 0.7 * fine) * (0.7 + 0.5 * streak);
+      c = mix(c, vec3f(0.028, 0.026, 0.024), sat(k * 0.85));
+      rough += k * 0.15;
+    }
+    // Oil from the engine's breathers and drains, streaked back under the nacelle.
+    let to = d - eng.z - 2.2;
+    if (to > 0.0 && to < 7.0 && abs(ax - eng.x) < 0.7 && h < eng.y) {
+      let k = exp(-pow((ax - eng.x) / (0.12 + 0.03 * to), 2.0)) * exp(-to / 3.0) * smoothstep(0.3, 0.8, streak) * (0.5 + 0.7 * fine);
+      c = mix(c, c * vec3f(0.55, 0.48, 0.38), sat(k * 0.8));
+    }
+  }
+  // Hydraulic fluid and brake dust from the main gear, back along the sponsons and the belly.
+  if (h < 2.2 && d > C130P_SPON.x + 2.0 && d < C130P_RAMP.y) {
+    let k = smoothstep(C130P_SPON.x + 2.0, 14.0, d) * (1.0 - smoothstep(18.0, C130P_RAMP.y, d)) * sat((2.2 - h) * 0.8) * smoothstep(0.4, 0.8, streak) * (0.5 + 0.6 * fine);
+    c = mix(c, c * vec3f(0.62, 0.56, 0.48), sat(k * 0.55));
+  }
+  // The ramp's hinge and the belly's drains: a darker band of grime.
+  if (h < C130P_FUSE_H.z + 0.6 && abs(d - C130P_D.z) < 1.2) { c *= 1.0 - 0.12 * smoothstep(1.2, 0.0, abs(d - C130P_D.z)) * (0.5 + 0.5 * fine); }
+  // Rain has run down the fuselage's sides from the window frames and the wing root.
+  if (ax > 1.5 && h > 1.0 && h < 4.0) {
+    let run = nz(vec3f(L.z * 3.0, L.y * 0.12, L.x * 0.1)).r;
+    c *= 1.0 - 0.04 * smoothstep(0.55, 0.85, run);
+  }
+  return vec4f(c, rough);
+}
+
+// The C-130's propeller blur (M_PROPDISC; the shared disc is a light
+// two-blade propeller's): four broad 54H60 paddles, grey with their black
+// root cuffs and black tips (engines.rs `propeller`: the same chord, pitch
+// and colour bands), each ring as dense as the blades' share of it seen
+// edge-on through their pitch, a slow four-fold shutter beat. r in metres
+// from the hub (the disc's uv is 1 at the tip, dims PROP_R). The opacity
+// scale is set by eye from renders: it shows about half the sky through
+// mid-blade, a little more at the tips (a nominal 0.85 mid-blade, 0.6 at
+// the tips, about halved on screen by the glass pass's blending).
+fn propdisc_c130(in: VOut, lit: vec3f, px: f32) -> vec4f {
+  let R = 2.0574;
+  let r = length(in.uv) * R;
+  if (r < 0.36 || r > R) { discard; }
+  let flare = smoothstep(0.42, 0.85, r);
+  var c = 0.17 + 0.23 * flare + 0.02 * smoothstep(0.9, 1.5, r) * (1.0 - smoothstep(1.6, 2.0, r));
+  let q = clamp((r - (R - 0.16)) / 0.16, 0.0, 1.0);
+  c *= 0.35 + 0.65 * pow(max(1.0 - q * q * q * q, 0.0), 0.25);
+  let beta = atan(0.95 / max(r, 0.3)) + 0.08;
+  var cover = 4.0 * c * cos(beta) / (6.2831853 * r);
+  // One blade snapped: only its stump still sweeps the inner part.
+  if (torn()) { cover *= select(0.75, 1.0, r < 0.9); }
+  let beat = 0.88 + 0.12 * cos(4.0 * (atan2(in.uv.y, in.uv.x) - G.time.x * 1.3));
+  let aa = max(px * 1.5, 0.004);
+  let black = max(smoothstep(0.82 + aa, 0.82 - aa, r), smoothstep(R - 0.09 - aa, R - 0.09 + aa, r));
+  // (The grey blades blur darker than their paint: edge-on through their
+  // pitch, much of what is seen is their shaded side.)
+  let col = mix(vec3f(0.13, 0.13, 0.125), vec3f(0.02), black);
+  let alpha = min(cover * 6.0 * beat * O.tint.x * (1.0 - smoothstep(R - 0.02, R, r)), 0.92);
+  return vec4f(col * lit * alpha, alpha);
+}
+
+// The C-130's panel seams, rivet rows and fasteners (height, seam dirt,
+// rivets), keyed on L and the dims copies above: the fuselage's frames
+// every 20 in with a rivet row on each, its skin butt and lap joints with
+// double rows, the stringers' single rows, the doors, ramp, escape hatches,
+// avionics bays and the sponsons' panels; the wing's leading edge panels
+// (housing the bleed-air anti-icing), spars, the joints between its
+// integrally stiffened skin planks, ribs, the centre-to-outer-wing joint at
+// WS 220 [1] and the fuel tank access doors underneath; the tail's spars and
+// ribs; the control surfaces' ribs; the nacelles' cowl joints, the cowl
+// doors' hinge and latch lines with their fasteners; the external tanks'
+// joints; the tyres' grooves. Positions not in dims are [est] from photographs.
+fn relief_c130(pt: u32, L: vec3f, Nl: vec3f, px: f32) -> vec3f {
+  var h = 0.0;
+  var dirt = 0.0;
+  var rv = 0.0;
+  let gw = max(0.0012, px * 0.9);
+  let ga = 0.0007 * min(1.0, 0.0018 / gw);
+  let rr = 0.0035;
+  let rf = 1.0 - smoothstep(rr * 0.5, rr * 1.6, px);
+  let d = L.z + C130_ZN;
+  let y = L.y + C130_YG;
+  let ax = abs(L.x);
+  if (pt == P_TREAD) {
+    // Four circumferential grooves in each tyre [est].
+    var cx = sign(L.x) * C130P_GEAR.x;
+    var g = C130P_GEAR.z * vec2f(0.12, 0.3);
+    if (ax < 1.0) { cx = sign(L.x) * C130P_GEAR.y; g = C130P_GEAR.w * vec2f(0.12, 0.3); }
+    if (abs(Nl.x) < 0.6) {
+      let o = abs(L.x - cx);
+      let gd = min(abs(o - g.x), abs(o - g.y));
+      h -= 0.003 * line(gd, max(0.005, px));
+      dirt += line(gd, max(0.006, px));
+    }
+    return vec3f(h, sat(dirt) * min(1.0, 0.003 / gw), 0.0);
+  }
+  if (pt == 0u || (pt > 5u && pt != P_NACELLE)) { return vec3f(0.0); }
+  let part = c130_part(L, pt);
+  if (part == 0u) {
+    let th = atan2(ax, y - c130_mid_h(d));
+    let spon = ax > C130P_FUSE_HALF_W - 0.03 && d > C130P_SPON.x && d < C130P_SPON.y && y < C130P_SPON.w + 0.05;
+    // (round the section: about metres of skin from the crown; up the sponsons' sides)
+    let around = select(th * 2.05, y + ax, spon);
+    if (c130_joint(d, y) > 0.1 && d < C130P_D.w - 0.4) {
+      let fr = (fract((d - C130P_D.y) / 0.508 + 0.5) - 0.5) * 0.508;
+      rv = max(rv, rivets(around, abs(fr), 0.034, rr) * rf * 0.7);
+    }
+    for (var i = 0; i < 11; i++) {
+      var dz = d - C130P_BUTTS[i];
+      if (i == 0) { dz = c130_joint(d, y); }
+      if (abs(dz) < 0.06) {
+        h -= ga * line(dz, gw);
+        dirt += line(dz, gw * 2.5);
+        rv = max(rv, rivets(around, abs(abs(dz) - 0.014), 0.03, rr) * rf);
+      }
+    }
+    if (spon) {
+      // The sponson's panels: joints every 1.46 m and along its middle [est].
+      let pz = (fract((d - C130P_SPON.x) / 1.46 + 0.5) - 0.5) * 1.46;
+      let hz = y - 1.75;
+      h -= ga * (line(pz, gw) + line(hz, gw));
+      dirt += line(pz, gw * 2.0) + line(hz, gw * 2.0);
+      rv = max(rv, max(rivets(y, abs(abs(pz) - 0.013), 0.032, rr), rivets(d, abs(abs(hz) - 0.013), 0.032, rr)) * rf);
+    } else if (d > 2.6 && d < 26.5) {
+      for (var i = 0; i < 4; i++) {
+        let dl = (th - C130P_LAPS[i]) * 2.05;
+        h -= ga * line(dl, gw);
+        dirt += line(dl, gw * 2.0);
+        rv = max(rv, rivets(d, abs(abs(dl) - 0.013), 0.032, rr) * rf);
+      }
+      // A single row on each stringer between them.
+      let k = (fract(th / 0.105 + 0.5) - 0.5) * 0.105 * 2.05;
+      rv = max(rv, rivets(d, abs(k), 0.045, rr * 0.9) * rf * 0.7);
+    }
+    if (ax > 1.0) {
+      // The crew entrance door (left) and the paratroop doors, a row of fasteners round each frame.
+      var dd = sd_rbox(vec2f(d - 0.5 * (C130P_PARA_DOOR.x + C130P_PARA_DOOR.y), y - 0.5 * (C130P_PARA_DOOR.z + C130P_PARA_DOOR.w)), 0.5 * vec2f(C130P_PARA_DOOR.y - C130P_PARA_DOOR.x, C130P_PARA_DOOR.w - C130P_PARA_DOOR.z), 0.08);
+      if (L.x < 0.0) { dd = min(dd, sd_rbox(vec2f(d - 0.5 * (C130P_CREW_DOOR.x + C130P_CREW_DOOR.y), y - 0.5 * (C130P_CREW_DOOR.z + C130P_CREW_DOOR.w)), 0.5 * vec2f(C130P_CREW_DOOR.y - C130P_CREW_DOOR.x, C130P_CREW_DOOR.w - C130P_CREW_DOOR.z), 0.08)); }
+      h -= ga * 2.0 * line(dd, gw * 1.3);
+      dirt += line(dd, gw * 3.0);
+      rv = max(rv, rivets(d + y, abs(dd - 0.035), 0.04, rr) * rf * 0.8);
+      // The avionics bays' access panels on the lower nose [est].
+      if (d > 2.6 && d < 5.0 && y < 2.0) {
+        let q = vec2f(select(d - 4.3, d - 3.2, d < 3.75), y - 1.35);
+        let ad = sd_rbox(q, vec2f(0.36, 0.24), 0.05);
+        h -= ga * 1.4 * line(ad, gw);
+        dirt += line(ad, gw * 2.5);
+        rv = max(rv, rivets(q.x + q.y, abs(ad + 0.02), 0.05, rr * 1.2) * rf);
+      }
+    }
+    // The ramp and the aft cargo door under the tail: their edges.
+    if (y < c130_mid_h(d) && d > C130P_RAMP.x - 0.1 && d < C130P_RAMP.z + 0.1) {
+      let across = min(abs(d - C130P_RAMP.x), min(abs(d - C130P_RAMP.y), abs(d - C130P_RAMP.z)));
+      let od = min(abs(ax - C130P_RAMP.w), select(1e3, across, ax < C130P_RAMP.w));
+      h -= ga * 2.0 * line(od, gw * 1.3);
+      dirt += line(od, gw * 3.0);
+    }
+    // The overhead escape hatches: the flight deck's and two in the cargo compartment's roof.
+    if (y > 3.6 && ax < 0.8) {
+      for (var i = 0; i < 3; i++) {
+        let hd = sd_rbox(vec2f(d - C130P_HATCH[i], L.x), vec2f(0.33, 0.33), 0.06);
+        h -= ga * 1.6 * line(hd, gw);
+        dirt += line(hd, gw * 2.5);
+        rv = max(rv, rivets(d + L.x, abs(hd - 0.03), 0.04, rr) * rf * 0.8);
+      }
+    }
+  } else if (pt == P_CTRL) {
+    // Flaps, ailerons, elevators, rudder: a row on each rib [est 14 in apart].
+    let span = select(ax, y - C130P_FIN_H.x, part == 3u);
+    let rb = (fract(span / 0.36 + 0.5) - 0.5) * 0.36;
+    rv = max(rv, rivets(d, abs(rb), 0.035, rr) * rf * 0.8);
+    dirt += 0.25 * line(rb, gw * 2.0);
+  } else if (part == 1u) {
+    let c = c130_chord(ax);
+    let x = d - c130_le(ax);
+    let f = x / c;
+    // The leading edge's removable panels (the bleed-air anti-icing ducts run inside them).
+    let lea = x - 0.12 * c;
+    h -= ga * line(lea, gw);
+    dirt += line(lea, gw * 2.0);
+    rv = max(rv, rivets(ax, abs(lea + 0.014), 0.03, rr) * rf);
+    if (f < 0.12) {
+      let j = (fract((ax - C130P_WING_ROOT.x) / 1.83 + 0.5) - 0.5) * 1.83;
+      h -= ga * line(j, gw);
+      dirt += line(j, gw * 2.0);
+    }
+    // Front and rear spars: double rows.
+    for (var i = 0; i < 2; i++) {
+      let ds = x - select(0.15, 0.62, i == 1) * c;
+      rv = max(rv, rivets(ax, abs(abs(ds) - 0.016), 0.032, rr) * rf);
+    }
+    // The integrally stiffened skin planks between the spars: their joints (no stringer rows).
+    if (f > 0.15 && f < 0.62) {
+      for (var i = 0; i < 3; i++) {
+        let dp = x - (0.27 + 0.12 * f32(i)) * c;
+        h -= ga * 0.8 * line(dp, gw);
+        dirt += 0.7 * line(dp, gw * 2.0);
+        rv = max(rv, rivets(ax, abs(dp - 0.012), 0.032, rr * 0.9) * rf);
+      }
+    }
+    // Ribs every 24 in.
+    if (ax > C130P_WING_ROOT.x + 0.1 && ax < C130P_WING.w - 0.3 && f > 0.12) {
+      let rb = (fract((ax - C130P_WING_ROOT.x) / 0.61 + 0.5) - 0.5) * 0.61;
+      rv = max(rv, rivets(x, abs(rb), 0.038, rr) * rf * 0.8);
+    }
+    // The centre wing's joint to the outer wing at WS 220: a raised strap
+    // with a double row of bolts each side of the splice.
+    let jw = abs(ax - 5.588);
+    if (jw < 0.12) {
+      h += 0.0008 * (1.0 - smoothstep(0.065, 0.075, jw));
+      h -= ga * 1.4 * line(jw - 0.075, gw);
+      dirt += line(jw - 0.075, gw * 2.0);
+      rv = max(rv, rivets(x, min(abs(jw - 0.022), abs(jw - 0.05)), 0.045, rr * 1.3) * rf);
+    }
+    // The tip cap.
+    let tj = ax - (C130P_AILERON.y + 0.05);
+    h -= ga * line(tj, gw);
+    dirt += line(tj, gw * 2.0);
+    // Fuel tank access doors along the lower skin, a ring of screws round each.
+    if (!c130_upper(L) && ax > 3.0 && ax < 18.0) {
+      let q = vec2f((fract((ax - 3.0) / 1.22 + 0.5) - 0.5) * 1.22, x - 0.40 * c);
+      let ad = sd_rbox(q, vec2f(0.24, 0.15), 0.07);
+      h -= ga * 1.3 * line(ad, gw);
+      dirt += line(ad, gw * 2.5);
+      rv = max(rv, rivets(q.x + q.y, abs(ad + 0.022), 0.04, rr) * rf);
+    }
+  } else if (part == 2u) {
+    if (abs(ax - C130P_EXT_TANK.x) < min(abs(ax - C130P_ENG0.x), abs(ax - C130P_ENG1.x))) {
+      // An external tank: its nose cone, middle and tail cone joints [est].
+      let tz = d - C130P_EXT_TANK.z;
+      let a = atan2(ax - C130P_EXT_TANK.x, y - C130P_EXT_TANK.y) * 0.6;
+      for (var i = 0; i < 3; i++) {
+        let dz = tz - C130P_EXT_TANK.w * select(select(0.18, 0.5, i == 1), 0.82, i == 2);
+        h -= ga * line(dz, gw);
+        dirt += line(dz, gw * 2.0);
+        rv = max(rv, rivets(a, abs(abs(dz) - 0.013), 0.03, rr) * rf);
+      }
+    } else {
+      // A nacelle: the intake lip, the cowl doors' front and back, the
+      // nacelle's joint over the wing; the cowl doors split along the top
+      // (hinges) and underneath (latches, larger fasteners) [est].
+      let eng = select(C130P_ENG0, C130P_ENG1, abs(ax - C130P_ENG1.x) < abs(ax - C130P_ENG0.x));
+      let e = vec3f(ax - eng.x, y - eng.y, d - eng.z);
+      let r = length(e.xy);
+      let a = atan2(e.x, e.y);
+      for (var i = 0; i < 4; i++) {
+        let dz = e.z - C130P_NAC.y - select(select(select(0.15, 1.2, i == 1), 2.6, i == 2), 3.7, i == 3);
+        h -= ga * 1.4 * line(dz, gw);
+        dirt += line(dz, gw * 2.5);
+        rv = max(rv, rivets(a * r, abs(abs(dz) - 0.014), 0.03, rr) * rf);
+      }
+      let on = step(C130P_NAC.y + 1.2, e.z) * step(e.z, C130P_NAC.y + 2.6);
+      let ls = min(abs(a), 3.14159 - abs(a)) * max(r, 0.1);
+      h -= ga * line(ls, gw) * on;
+      dirt += line(ls, gw * 2.0) * on;
+      rv = max(rv, rivets(e.z, abs(ls - 0.035), 0.09, rr * 1.5) * rf * on * step(1.6, abs(a)));
+    }
+  } else {
+    // The fin and the tailplane: leading edge panels, spars, ribs every 20 in [est].
+    var s = ax;
+    var u = sat(ax / C130P_STAB_SH.x);
+    var le = mix(C130P_STAB.x, C130P_STAB.y, u);
+    var te = mix(C130P_STAB.z, C130P_STAB.w, u);
+    if (part == 3u) {
+      s = y - C130P_FIN_H.x;
+      u = sat(s / C130P_FIN_H.y);
+      le = mix(C130P_FIN.x, C130P_FIN.y, u);
+      te = mix(C130P_FIN.z, C130P_FIN.w, u);
+    }
+    let c = te - le;
+    let x = d - le;
+    let lea = x - 0.10 * c;
+    h -= ga * line(lea, gw);
+    dirt += line(lea, gw * 2.0);
+    rv = max(rv, rivets(s, abs(lea + 0.014), 0.03, rr) * rf);
+    for (var i = 0; i < 2; i++) {
+      let ds = x - select(0.14, 0.62, i == 1) * c;
+      rv = max(rv, rivets(s, abs(abs(ds) - 0.015), 0.032, rr) * rf);
+    }
+    if (x > 0.10 * c) {
+      let rb = (fract(s / 0.508 + 0.5) - 0.5) * 0.508;
+      rv = max(rv, rivets(x, abs(rb), 0.036, rr) * rf * 0.8);
+    }
+  }
+  h += rv * 0.0008;
+  return vec3f(h, sat(dirt) * min(1.0, 0.003 / gw), rv);
 }
 // Door outlines on the fuselage sides in (d, y): the five main deck doors
 // each side, the upper deck exit, and the cargo doors on the right.
@@ -2910,6 +4364,22 @@ fn door_local747(L: vec3f) -> vec3f {
   }
   let inside = abs(best.x) < 0.595 && abs(best.y) < 0.965 && abs(L.x) > 2.0;
   return vec3f(best, select(0.0, 1.0, inside));
+}
+
+// The wing-to-body fairing's edge on the fuselage side in (d, y), traced from
+// the side view of D6-58326-1 fig. 2.2.1: its rounded nose 16.9 m back, up
+// over the wing root to 5.3 m above the ground, down onto the wing by 26.5 m;
+// and its aft edge behind the wing root (an estimate) down to the belly at
+// 39.8 m. Distance (m) to the seam; matches b747 `FUSE` and `root_fillet`.
+const FAIR747 = array<vec2f, 10>(vec2f(18.6, -2.95), vec2f(17.5, -2.65), vec2f(16.9, -2.15), vec2f(17.2, -1.55), vec2f(18.2, -0.95), vec2f(19.4, -0.3), vec2f(20.7, 0.25), vec2f(23.2, 0.3), vec2f(25.0, 0.15), vec2f(26.5, -0.05));
+const FAIR747_AFT = array<vec2f, 4>(vec2f(36.0, -1.3), vec2f(38.0, -1.8), vec2f(39.3, -2.4), vec2f(39.8, -2.9));
+fn fairing747(L: vec3f) -> f32 {
+  let q = vec2f(L.z + 31.6, L.y);
+  if (abs(L.x) < 1.5 || q.y > 0.6 || q.x < 16.5 || q.x > 40.2 || (q.x > 26.8 && q.x < 35.7)) { return 1e3; }
+  var d = 1e3;
+  for (var i = 0; i < 9; i++) { d = min(d, seg_d(q, FAIR747[i], FAIR747[i + 1])); }
+  for (var i = 0; i < 3; i++) { d = min(d, seg_d(q, FAIR747_AFT[i], FAIR747_AFT[i + 1])); }
+  return d;
 }
 
 // The finish of the 747's paint, after the livery: each skin panel's paint a
@@ -2954,11 +4424,25 @@ fn skin747(f0: Fin, pt: u32, L: vec3f, Nl: vec3f, uv: vec2f, wear: f32, px: f32)
       f.rough = mix(f.rough, 0.025, pane);
       f.metal *= 1.0 - afill(ws, px);
     }
+    // The flight deck windows' frames: a bare grey retainer about 4.5 cm wide
+    // round each pane (as photographs show it, unpainted whatever the
+    // livery), sealant where it meets the glass and a seam at its outer edge.
+    if (d > 3.8 && d < 6.8 && L.y > 2.9) {
+      let wf = window747(L);
+      if (wf < 0.07) {
+        let band = afill(wf - 0.045, px);
+        f.c = mix(f.c, vec3f(0.40, 0.41, 0.42), band);
+        f.metal = mix(f.metal, 0.5, band);
+        f.rough = mix(f.rough, 0.4, band);
+        f.c *= 1.0 - 0.6 * aline(wf - 0.046, 0.002, px) - 0.75 * afill(wf - 0.005, px);
+      }
+    }
     // Door gaps, and on each main door its handle flap with a red outline
     // and the OPEN arrow; the cargo doors' latch row.
     if (ax > 1.5) {
       let dd = door747(L);
       f.c *= 1.0 - 0.75 * aline(dd, 0.005, px);
+      f.c *= 1.0 - 0.55 * aline(fairing747(L), 0.004, px);
       let dl = door_local747(L);
       if (dl.z > 0.0) {
         let q = dl.xy - vec2f(0.0, 0.08);
@@ -3136,6 +4620,25 @@ const B_RED = vec3f(0.42, 0.025, 0.02);
 // lines, rivets and door outlines darken the colour as they did the white.
 // Its frame (g650.py): station d aft of the radome's tip, height h above the
 // ground; the cabin's axis about 2.77 m up, 1.3 m round.
+// ---------------------------------------------------------------- the A350's mask
+// The black paint round its flight deck's six windows that almost every A350
+// wears, drawn here rather than in its paint pictures (a350_paint.py: at
+// their 31 mm a pixel its edge was a staircase). The windows as a350.py's
+// and a350/mod.rs's WINDSHIELD and SIDE_WINDOWS (drawing stations d aft of
+// the nose and heights h, the body frame's origin at d 30.93, h 5.00): the
+// surround follows one continuous upper and lower edge on the curved nose.
+// The lower edge sweeps up to meet the upper edge behind the last pane.
+fn mask350(L: vec3f, aa: f32) -> f32 {
+  let d = L.z + 30.93;
+  let h = L.y + 5.00;
+  if (d < 1.3 || d > 4.6 || h < 5.6 || h > 7.2) { return 0.0; }
+  let upper = 6.78 + 0.27 * smoothstep(2.85, 4.12, d);
+  let lower = 5.73 + 0.30 * smoothstep(1.75, 3.85, d)
+                  + 1.10 * smoothstep(3.83, 4.36, d);
+  let edge = max(h - upper, lower - h);
+  return 1.0 - smoothstep(-aa, aa, edge);
+}
+
 fn livery_g650(L: vec3f, base: vec3f, aa: f32) -> vec3f {
   let d = L.z + 14.35;
   let h = L.y + 2.55;
@@ -3415,6 +4918,9 @@ fn relief747(pt: u32, uv: vec2f, L: vec3f, Nl: vec3f, px: f32) -> vec3f {
         let dd = door747(L);
         h -= ga * 2.0 * line(dd, gw * 1.3);
         dirt += line(dd, gw * 3.0);
+        let fd = fairing747(L);
+        h -= ga * 1.5 * line(fd, gw);
+        dirt += line(fd, gw * 2.5);
         // The panes sit a little in from the skin, the edge of the opening bevelled.
         let ws = cabin_win_sd747(L);
         h -= 0.006 * smoothstep(0.004, -0.010, ws) * (1.0 - smoothstep(0.004, 0.012, px));
