@@ -55,6 +55,8 @@ mod fgmodel;
 mod flightplan;
 mod flightsave;
 mod navdata;
+mod approachplan;
+mod plates;
 mod fluid;
 mod dynamic;
 mod gputime;
