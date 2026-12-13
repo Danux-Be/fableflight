@@ -156,6 +156,14 @@ fn deform(p: vec3f, n: vec3f, mat: vec4f) -> Bent {
 @fragment fn fs_shadow(in: SOut) {
   // Sunlight comes in through the windows, the gear wells stay open, and
   // nothing is cast by what has been torn off.
+  // (The A380's windows and wells, which `window` and `well` cut in its
+  // specialised shader only, asked for here: its shadows are this shader's.
+  // Its wing gear passes through the lower wing skin, as the 747's.)
+  if (kind() == 15u) {
+    let pt = u32(in.mat.y + 0.5);
+    let wl = well_a380(in.L) < 0.0;
+    if ((pt == P_WING && wl) || ((pt == P_FUSE || pt == P_COWL || pt == P_LINING) && (window_a380(in.L) < 0.0 || (pt != P_LINING && wl)))) { discard; }
+  }
   if (cut_here(in.L, u32(in.mat.y + 0.5)) || u32(in.mat.x + 0.5) == M_GLASS || u32(in.mat.x + 0.5) == M_PROPDISC || u32(in.mat.x + 0.5) == M_PLUME || tear_d(in.L) > 0.0) { discard; }
 }
 
@@ -204,6 +212,14 @@ fn window(p: vec3f) -> f32 {
   if (kind() == 10u) { return window_bonanza(p); }
   // C-130: the flight deck's windows cut in the nose skin (c130::dims::window).
   if (kind() == 11u) { return window_c130(p); }
+  // A380: the flight deck's windows cut in the nose skin (a380::dims::window,
+  // skin380.wgsl), in its specialised shader only (see relief320); the generic
+  // one, which draws it only until that is built or as another player's, cuts
+  // none (its glass: tex_glass).
+  if (kind() == 15u) {
+    if (KIND == 15u) { return window_a380(p); }
+    return 1.0;
+  }
   // (The Robin's canopy is a glass piece of its own, all of it clear.)
   if (kind() == 8u) { return -1.0; }
   // A fighter's canopy is blown glass: all of it is window.
@@ -231,6 +247,12 @@ fn well(p: vec3f) -> f32 {
   if (kind() == 10u) { return well_bonanza(p); }
   // C-130: the nose well and the main wells in the sponsons (c130::dims::well).
   if (kind() == 11u) { return well_c130(p); }
+  // A380: the nose, wing gear and body gear wells (a380::dims::well, skin380.wgsl),
+  // in its specialised shader only, as its windows.
+  if (kind() == 15u) {
+    if (KIND == 15u) { return well_a380(p); }
+    return 1.0;
+  }
   if (kind() == 8u) { return 1.0; }
   // (The G650's wells are cut into its exported skin.)
   if (kind() == 9u) { return 1.0; }
@@ -257,8 +279,8 @@ fn cut_here(L: vec3f, pt: u32) -> bool {
   // C-130: as the default below: the skin (fuselage and sponsons, pat FUSE) and
   // the lining are cut by window_c130 and the skin by well_c130; its nacelles
   // use pat NACELLE, which is not cut.
-  // The 747's wing gear passes through the lower wing skin as well.
-  let wing_well = kind() == 1u && pt == P_WING && well(L) < 0.0;
+  // The 747's and the A380's wing gear pass through the lower wing skin as well.
+  let wing_well = (kind() == 1u || KIND == 15u) && pt == P_WING && well(L) < 0.0;
   return wing_well || ((pt == P_FUSE || pt == P_COWL || pt == P_LINING) && (window(L) < 0.0 || (pt != P_LINING && well(L) < 0.0)));
 }
 fn torn() -> bool { return O.dmg.x != 0.0 || O.dmg.y != 0.0; }
@@ -358,6 +380,13 @@ fn livery(L: vec3f, aa: f32, pt: u32) -> vec3f {
   if (kind() == 10u) { return livery_bonanza(L, aa, pt); }
   // C-130: its own scheme (livery_c130).
   if (kind() == 11u) { return livery_c130(L, aa, pt); }
+  // A380: its own schemes (livery_a380, skin380.wgsl), in its specialised shader
+  // only (see relief320); the generic one, which draws it only until that is
+  // built or as another player's, paints it plain white with grey wings.
+  if (kind() == 15u) {
+    if (KIND == 15u) { return livery_a380(L, aa, pt); }
+    return select(WHITE_PAINT, A380_GREY, pt == P_WING || pt == P_CTRL);
+  }
   // The Cessna: white, and the scheme picked for it (PT.a: main colour, w 1
   // if painted; PT.b: the pinstripe).
   var c = WHITE_PAINT;
@@ -500,6 +529,12 @@ fn weather(L: vec3f, N: vec3f, base: vec3f) -> vec4f {
   if (kind() == 10u) { return weather_bonanza(L, N, c, belly); }
   // C-130: exhaust soot under the wings, oil, hydraulic grime (weather_c130; not the Cessna's).
   if (kind() == 11u) { return weather_c130(L, N, c, belly, n); }
+  // A380: soot behind the Trents, gear bay and drain stains (weather_a380, skin380.wgsl;
+  // not the Cessna's), in its specialised shader only.
+  if (kind() == 15u) {
+    if (KIND == 15u) { return weather_a380(L, N, c, belly, n); }
+    return vec4f(c, 0.0);
+  }
   // Soot from the exhaust stack streaking back along the belly.
   let d = L.z + 2.1;
   if (d > 0.0 && L.y < -0.2) {
@@ -725,6 +760,12 @@ fn relief(pt: u32, uv: vec2f, L: vec3f, Nl: vec3f, px: f32) -> vec3f {
   if (kind() == 10u && pt <= 6u) { return relief_bonanza(pt, uv, L, Nl, px); }
   // C-130: its own panel lines and rivets (relief_c130; not the Cessna's).
   if (kind() == 11u && (pt <= 6u || pt == P_NACELLE)) { return relief_c130(pt, L, Nl, px); }
+  // A380: its own panel lines and fasteners (relief_a380, skin380.wgsl; not the
+  // Cessna's), in its specialised shader only.
+  if (kind() == 15u && (pt <= 6u || pt == P_NACELLE)) {
+    if (KIND == 15u) { return relief_a380(pt, uv, L, Nl, px); }
+    return vec3f(0.0);
+  }
   var h = 0.0;
   var dirt = 0.0;
   var rv = 0.0;
@@ -2391,6 +2432,10 @@ struct Shaded { c: vec4f, n: vec4f, kill: f32, amb: f32 };
 // The cockpit's volume (body frame): 1 inside it. A box round the cessna's
 // cabin; kinds 10 and up are not shaped like it.
 fn cabin_box(L: vec3f) -> f32 {
+  // A380: the flight deck envelope (a380::dims DECK_*, skin380.wgsl), in its
+  // specialised shader only (the generic one draws the A380 only until that is
+  // built or as another player's: no cabin light then).
+  if (KIND == 15u) { return step(abs(L.x), A380_DECK.x) * step(A380_DECK.z - 0.02, L.z) * step(L.z, A380_DECK.w + 0.02) * step(A380_DECK.y - 0.02, L.y); }
   switch kind() {
     case 1u: { return step(abs(L.x), 2.2) * step(-29.0, L.z) * step(L.z, -22.4) * step(1.9, L.y); }
     // The Hornet's cockpit tub, under its canopy.
@@ -2413,6 +2458,8 @@ fn cabin_box(L: vec3f) -> f32 {
 // (nor a downloaded aircraft's own model).
 fn cabin_part(id: u32, pt: u32) -> f32 {
   if (id == M_TEX) { return 0.0; }
+  // (the A380's, as the 747's: cabin_box)
+  if (KIND == 15u) { return select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE); }
   switch kind() {
     case 1u, 11u: { return select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE); }
     case 2u, 3u, 4u, 6u, 7u, 9u, 12u, 13u: { return select(0.0, 1.0, pt != P_HORNET); }
@@ -2458,7 +2505,7 @@ fn sun_bounce(P: vec3f, N: vec3f, Lm: vec3f, frag: vec2f) -> vec2f {
   let a1 = r1 / dot(r1, r1);
   let a2 = r2 / dot(r2, r2);
   let k = length(r0);
-  let big = kind() == 1u || kind() == 11u || kind() == 12u || kind() == 13u || kind() == 6u || kind() == 9u;
+  let big = kind() == 1u || kind() == 11u || kind() == 12u || kind() == 13u || kind() == 6u || kind() == 9u || KIND == 15u;
   let R = select(0.85, 1.5, big);
   let dims = vec2f(textureDimensions(t_shadow).xy);
   let side = dims * select(G.pshadow.z, G.pit.z, pit);
@@ -2741,6 +2788,17 @@ fn surface(in: VOut) -> Shaded {
             emit += tint * k * night * G.sun_dir.w * 0.006;
             albedo *= 1.0 - 0.6 * inner * night;
           }
+        }
+      }
+      // The A380's finish: panel shades, door markings, bare leading edges, walkways
+      // (skin_a380, skin380.wgsl), in its specialised shader only (a test of
+      // KIND alone, which every compiler drops from the others).
+      if (KIND == 15u) {
+        if (id == 1u) {
+          let fa = skin_a380(Fin(albedo, rough, metal), pt, L, in.Nl, in.uv, in.wear, px);
+          albedo = fa.c;
+          rough = fa.rough;
+          metal = fa.metal;
         }
       }
       // Window sealant and the edges of the gear wells.
@@ -3036,6 +3094,20 @@ fn surface(in: VOut) -> Shaded {
       metal = ero;
     }
     case 14u: { // backlit display under glass
+      // The A380's eight display units, OITs, ISIS, FCU windows and lit legends
+      // (deck380.wgsl): drawn by its own specialised shader, which keeps its
+      // screens (render.rs `OWN_DISPLAYS`), never by this generic one, which
+      // shows them dark (another player's A380, or one whose shader is not built
+      // yet). In the generic shader that draws every other cockpit's displays,
+      // a page set of its own grew it past what the Windows CI's WARP survives
+      // (device lost; see the B-2's below and relief320 for the A320's).
+      if (KIND == 15u || kind() == 15u) {
+        if (KIND == 15u) { emit = display380(u32(in.mat.w + 0.5), in.uv, duv) * G.sun_dir.w * mix(0.07, 0.01, night); }
+        albedo = vec3f(0.010, 0.011, 0.013);
+        rough = 0.1;
+        ssr = 0.3;
+        break;
+      }
       if (INSTR == 0u) { break; }
       albedo = vec3f(0.01);
       rough = 0.05;
@@ -3114,6 +3186,17 @@ fn surface(in: VOut) -> Shaded {
     metal = 0.0;
     rough = 0.9;
     ssr = 0.0;
+  }
+  // (The A380's too, all of it, its cabins not being modelled: also what
+  // shows through its flight deck windows from outside when the deck is not
+  // drawn, far off, and up into its gear wells. In its specialised shader only.)
+  if (KIND == 15u) {
+    if (back && pt == P_FUSE && !torn()) {
+      albedo = vec3f(0.035, 0.034, 0.032);
+      metal = 0.0;
+      rough = 0.9;
+      ssr = 0.0;
+    }
   }
   // The A320's finishes (skin320.wgsl), in its specialised shader only (see relief320 above).
   if (KIND == 13u) {
@@ -3560,7 +3643,13 @@ fn tex_glass(in: VOut) -> vec4f {
   if (kind() == 2u && in.L.y > 0.86 && in.L.y < 1.06 && abs(in.L.x) < 0.1 && in.L.z > -5.3 && in.L.z < -5.15) { return hud18(in, px); }
   // The Raptor's (f22/pit.rs HUD_BASE, `F22_HUD`).
   if (kind() == 4u && abs(in.L.x) < F22_HUD[0] && in.L.y > F22_HUD[1] && in.L.y < F22_HUD[2] && in.L.z > F22_HUD[3] && in.L.z < F22_HUD[4]) { return hud22(in, px); }
-  let d = window(in.L);
+  // (The A380's sheet lies 12 mm inside the skin, along its normal, which
+  // over the nose leans well away from the windows' projections: carried
+  // 15 mm past the opening, under the skin, it fills it right to its edge.
+  // Its openings asked for here, as `window` gives them only in its
+  // specialised shader and the glass is drawn by this one.)
+  var d = window(in.L);
+  if (kind() == 15u) { d = window_a380(in.L) - 0.015; }
   let cov = 1.0 - smoothstep(-px, px, d);
   if (cov <= 0.0) { discard; }
   let ndv = max(dot(N, -V), 0.0);
@@ -3576,6 +3665,7 @@ fn tex_glass(in: VOut) -> vec4f {
   if (kind() == 4u) { in_cabin = from_inside && abs(eye_l.x) < F22_CABIN[0] && eye_l.y > F22_CABIN[1] && eye_l.y < F22_CABIN[2] && eye_l.z > F22_CABIN[3] && eye_l.z < F22_CABIN[4]; }
   if (kind() == 6u) { in_cabin = from_inside && abs(eye_l.x) < CONCORDE_CABIN[0] && eye_l.y > CONCORDE_CABIN[1] && eye_l.y < CONCORDE_CABIN[2] && eye_l.z > CONCORDE_CABIN[3] && eye_l.z < CONCORDE_CABIN[4]; }
   // C-130: the eye inside the flight deck envelope.
+  if (kind() == 15u) { in_cabin = from_inside && abs(eye_l.x) < A380_DECK.x && eye_l.y > A380_DECK.y && eye_l.y < A380_DECK_TOP && eye_l.z > A380_DECK.z && eye_l.z < A380_DECK.w; }
   if (kind() == 11u) { in_cabin = from_inside && abs(eye_l.x) < C130_DECK.x && eye_l.y > C130_DECK.y && eye_l.y < C130_DECK_TOP && eye_l.z > C130_DECK.z && eye_l.z < C130_DECK.w; }
   if (kind() == 9u) { in_cabin = from_inside && abs(eye_l.x) < G650_CABIN[0] && eye_l.y > G650_CABIN[1] && eye_l.y < G650_CABIN[2] && eye_l.z > G650_CABIN[3] && eye_l.z < G650_CABIN[4]; }
   if (kind() == 8u) { in_cabin = from_inside && abs(eye_l.x) < 0.59 && eye_l.y > -0.52 && eye_l.y < 0.62 && eye_l.z > -0.69 && eye_l.z < 1.12; }
@@ -3640,7 +3730,7 @@ fn tex_glass(in: VOut) -> vec4f {
       haze += spots * 0.05;
     }
   }
-  let bugs = smoothstep(0.86, 0.9, nz(L * 12.0).a) * step(L.z, -1.25) * smoothstep(0.55, 0.2, L.y) * select(1.0, 0.0, kind() == 1u || kind() == 6u || kind() == 9u || kind() == 12u) * (1.0 - smoothstep(0.002, 0.008, px));
+  let bugs = smoothstep(0.86, 0.9, nz(L * 12.0).a) * step(L.z, -1.25) * smoothstep(0.55, 0.2, L.y) * select(1.0, 0.0, kind() == 1u || kind() == 6u || kind() == 9u || kind() == 12u || kind() == 15u) * (1.0 - smoothstep(0.002, 0.008, px));
   let toward = pow(max(dot(V, Ls), 0.0), 6.0);
   let lit = l.sun * sh * (0.15 + 2.5 * toward) + l.amb * 0.6;
   var rgb = env * F + glint + haze * lit * 0.35 + vec3f(0.05, 0.04, 0.02) * bugs * (l.amb + l.sun * sh * 0.2);
@@ -3734,11 +3824,11 @@ fn tex_glass(in: VOut) -> vec4f {
     // (The Raptor's coated one: amber.)
     if (kind() == 4u) { tint = vec3f(0.96, 0.91, 0.78); }
     // (Concorde's is laminated and heated like the 747's.)
-    if (kind() == 6u || kind() == 9u || kind() == 11u || kind() == 12u || kind() == 13u) { tint = vec3f(0.93, 0.965, 0.955); }
+    if (kind() == 6u || kind() == 9u || kind() == 11u || kind() == 12u || kind() == 13u || kind() == 15u) { tint = vec3f(0.93, 0.965, 0.955); }
     let edge = 1.0 - smoothstep(0.0, 0.08, -d);
     let curve = select(0.0, smoothstep(0.12, 0.45, abs(in.Nl.x)), wind);
     // (The 747's laminated glass is far flatter than formed acrylic: a faint waviness only.)
-    let bend = select(glass_bend(g2, edge, curve), glass_bend(g2 * 0.6, 0.0, 0.0) * 0.18, kind() == 1u || kind() == 6u || kind() == 9u || kind() == 11u || kind() == 12u || kind() == 13u);
+    let bend = select(glass_bend(g2, edge, curve), glass_bend(g2 * 0.6, 0.0, 0.0) * 0.18, kind() == 1u || kind() == 6u || kind() == 9u || kind() == 11u || kind() == 12u || kind() == 13u || kind() == 15u);
     let dw = (O.model * vec4f(tb * bend.x + bb * bend.y, 0.0)).xyz;
     var seen = textureLoad(t_scene, vec2i(in.clip.xy), 0).rgb;
     let cp = G.view_proj * vec4f(V + dw, 0.0);
@@ -3781,6 +3871,7 @@ fn tex_glass(in: VOut) -> vec4f {
       var lr = L - vec3f(0.0, 0.4, -1.3);
       if (kind() == 1u) { lr = L - vec3f(0.0, 4.0, -26.5); }
       if (kind() == 11u) { lr = L - vec3f(0.0, 0.55, -9.3); } // C-130
+      if (kind() == 15u) { lr = L - vec3f(0.0, 1.5, -31.3); } // A380
       if (kind() == 2u) { lr = L - vec3f(0.0, 1.0, -4.6); }
       if (side_w < 1.0) { wa = rain_water(vec2f(dot(lr, tw), dot(lr, bw)), select(vec2f(0.0, 1.0), normalize(fw), length(fw) > 0.05), gt, edge_r, px); }
       if (side_w > 0.0) { ws = rain_water(vec2f(dot(lr, ts), dot(lr, bs)), select(vec2f(1.0, 0.0), normalize(fs), length(fs) > 0.05), gt, edge_r, px); }

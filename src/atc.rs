@@ -957,7 +957,7 @@ impl Game {
         if !self.profile.callsign.trim().is_empty() {
             return self.profile.callsign.trim().to_uppercase();
         }
-        if self.spec.is_jet() && matches!(self.spec.id, 1 | 6 | 9) {
+        if self.spec.is_jet() && matches!(self.spec.id, 1 | 6 | 9 | 15) {
             "FABLE 21".into()
         } else if self.spec.is_jet() {
             "RAVEN 1".into()

@@ -185,6 +185,13 @@ impl Game {
             // indicator read percent of full travel.
             "ignition" if self.spec.id == 11 => format!("{}{}", if p.ignition { "RUN" } else { "GROUND STOP" }, if p.starter_on || p.cranking { " · START" } else { "" }),
             "canopy" if self.spec.id == 11 => if p.canopy_open { "OPEN" } else { "CLOSED" }.into(),
+            // The A380 (id 15): its four ENG MASTERs are the one fuel control, the
+            // ENG START selector the starter, BAT 1 / BAT 2 the battery pair
+            // (AUTO pushed in), the flap lever's CONF.
+            "ignition" if self.spec.id == 15 => format!("{}{}", on_off(p.ignition), if p.starter_on || p.cranking { " · START" } else { "" }),
+            "starter" if self.spec.id == 15 => if p.starter_on || p.cranking { "IGN START" } else if p.running { "NORM · RUNNING" } else { "NORM" }.into(),
+            "battery_l" | "battery_r" if self.spec.id == 15 => if p.pair_on(1, (id == "battery_r") as usize) { "AUTO" } else { "OFF" }.into(),
+            "flaps_up" if self.spec.id == 15 => format!("CONF {}", aircraft::a380::deck::conf_name(p.flap_set)),
             // The B-2's weapon bay doors, its pickle button's bombs left.
             "canopy" if self.spec.bay().is_some() => if p.canopy >= 0.98 { "OPEN" } else if p.canopy > 0.0 { "MOVING" } else { "CLOSED" }.into(),
             "fire_missile" if self.weapons.has_bombs() => format!("{} LEFT", self.weapons.bombs_left().iter().sum::<usize>()),
@@ -368,6 +375,10 @@ impl Game {
             "speedbrake" if self.spec.chute.is_some() => t!("game.drag_chute"),
             "ignition" if self.spec.id == 11 => t!("game.condition_levers"),
             "canopy" if self.spec.id == 11 => t!("game.cargo_ramp_door"),
+            "ignition" if self.spec.id == 15 => t!("game.engine_masters"),
+            "starter" if self.spec.id == 15 => t!("game.eng_start_selector"),
+            "battery_l" if self.spec.id == 15 => t!("game.a380_bat1"),
+            "battery_r" if self.spec.id == 15 => t!("game.a380_bat2"),
             "canopy" if self.spec.bay().is_some() => t!("game.weapon_bay_doors"),
             "fire_missile" if self.spec.bay().is_some() => t!("game.release_bomb"),
             _ => bind::ACTIONS.iter().find(|a| a.id == id).map(|a| a.label()).unwrap_or_else(|| aircraft::c172::cabin::action_label(id)),

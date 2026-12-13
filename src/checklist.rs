@@ -483,7 +483,7 @@ pub fn lists(spec: &Spec) -> &'static [List] {
         _ if spec.fuel_kg <= 0.0 => GLIDER,
         0 => PISTON_RG,
         8 => PISTON_FIXED,
-        1 | 9 | 12 | 13 => JET,
+        1 | 9 | 12 | 13 | 15 => JET,
         6 => SST,
         14 => BOMBER,
         2 | 3 | 4 | 7 => FIGHTER,

@@ -109,7 +109,9 @@ struct Globals {
   // 32 park brake), toe brakes 0..1, angle of attack / stall angle; battery
   // volts and amps, cabin altitude ft, airspeed trend (kt in 6 s). Rows
   // 12-21: what only the A350's displays show (game/scene.rs `a350_globals`,
-  // deck350.wgsl's header lists them).
+  // deck350.wgsl's header lists them). The A380 (a380/deck.rs `globals`)
+  // puts its VLS (kt) in row 0's w and its flap lever's notch + half the
+  // slats' extension in row 2's x, slots only the piston gauges read.
   cockpit: array<vec4f, 22>,
   // Snow lying on the ground (snow.rs `globals`): snow line under the camera
   // (m), its change northwards (m per m), +1 / -1 for the north / south pole,

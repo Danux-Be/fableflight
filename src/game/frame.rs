@@ -1795,7 +1795,13 @@ impl Game {
                 }
             }
             // from far outside the cabin interior cannot be seen, skip its vertices.
-            let far_out = self.cam_mode != 1 && (cam - self.plane.model_pos()).length() > 40.0;
+            // (Far from both the model's origin, which keeps a cabin or cargo hold aft of
+            // the CG drawn as before, and the pilot's eye: an airliner's flight deck is
+            // 25-30 m ahead of its centre and shows through its windows from nearby.)
+            let model_at = self.plane.model_pos();
+            let far_out = self.cam_mode != 1
+                && (cam - model_at).length() > 40.0
+                && (cam - (model_at + self.plane.rot * self.spec.eye.as_dvec3())).length() > 40.0;
             // occluders first so hidden pixels are never shaded, the cockpit from the seat, the skin from outside.
             let seat = self.cam_mode == 1;
             let n = self.model.pieces.len();
