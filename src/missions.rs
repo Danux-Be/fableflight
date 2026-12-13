@@ -378,6 +378,7 @@ fn air_start_alt(a: &airports::Apt, ft: f64) -> f64 {
 impl Game {
     /// takes the aircraft there and starts watching.
     pub(crate) fn start_mission(&mut self, m: &'static Mission) {
+        self.trainer = None;
         let db = Db::get();
         let Some(idx) = db.find(m.airport) else { return };
         if let Some(spec) = aircraft::by_key(m.aircraft) {

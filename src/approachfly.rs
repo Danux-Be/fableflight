@@ -83,10 +83,32 @@ pub enum ScheduleSource {
     /// Worked out from the aircraft's `Spec` (its approach speed and flaps,
     /// its stall speeds at its weight): an estimate, not the handbook's.
     Derived,
-// (handbook schedules are the next step: step 3)
-#[allow(dead_code)]
-    /// From a handbook, named (step 3 of the trainer fills these in).
-    Handbook(&'static str),
+    /// From the type's handbook, as cited; the figures it does not give are
+    /// listed in `Handbook::estimates` and come from `Schedule::derive`.
+    Handbook(&'static Handbook),
+}
+
+/// A handbook a schedule's figures were read from.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Handbook {
+    /// Like "Cessna 172RG Pilot's Operating Handbook (1981), section 4".
+    pub title: &'static str,
+    pub url: &'static str,
+    /// The schedule's figures the handbook does not give: estimates, said so.
+    pub estimates: &'static [Figure],
+}
+
+/// One of a schedule's figures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Figure {
+    /// The clean initial approach speed.
+    Clean,
+    /// The intermediate segment's speed and flaps.
+    Approach,
+    /// VREF.
+    Vref,
+    /// The holding speed (always within the FAA's limits, `Schedule::hold_at`).
+    Hold,
 }
 
 /// How the aircraft is configured and how fast it flies on each part of the
@@ -94,7 +116,7 @@ pub enum ScheduleSource {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Schedule {
     pub source: ScheduleSource,
-    /// Clean, on the initial approach (and in the hold).
+    /// Clean, on the initial approach.
     pub clean_kt: f64,
     /// The approach flaps (lever notch) and the speed with them, from the intermediate segment.
     pub approach_flaps: u8,
@@ -102,10 +124,14 @@ pub struct Schedule {
     /// The landing flaps, set before the final approach fix, and the final approach speed.
     pub landing_flaps: u8,
     pub final_kt: f64,
-    /// Flaps the go-around brings them up to.
+    /// VREF, for the approach category (14 CFR 97.3) and the stabilized approach's speed band.
+    pub vref_kt: f64,
+    /// Flaps the go-around brings them up to, and the speed it climbs away at.
     pub go_around_flaps: u8,
+    pub ga_kt: f64,
     /// The missed approach climb, flaps up.
     pub climb_kt: f64,
+    /// The speed it would hold at, clean; `hold_at` keeps it within the limits.
     pub hold_kt: f64,
     /// Whether the gear goes up and down.
     pub retractable_gear: bool,
@@ -114,6 +140,34 @@ pub struct Schedule {
     pub max_descent_fpm: f64,
     /// The slowest each notch may be brought in at (index: the notch it leaves), kt.
     pub retract_kt: Vec<f64>,
+    /// Each lever notch's flap angle (the `Spec`'s), degrees, for what is said.
+    pub flap_deg: Vec<f64>,
+}
+
+/// The FAA's maximum holding airspeeds (AIM 5-3-8 j 2): 200 kt up to 6,000 ft
+/// MSL, 230 kt from 6,001 to 14,000 ft, 265 kt above. The trainer keeps to
+/// them on every procedure, the game's generated ones included (ICAO's PANS-OPS
+/// limits differ: 230 kt up to 14,000 ft, 170 kt for categories A and B).
+pub fn max_holding_kt(alt_ft: f64) -> f64 {
+    if alt_ft <= 6000.0 {
+        200.0
+    } else if alt_ft <= 14000.0 {
+        230.0
+    } else {
+        265.0
+    }
+}
+
+/// The approach category for a VREF (14 CFR 97.3: A under 91 kt, B 91 to
+/// 120, C 121 to 140, D 141 to 165, E 166 and over).
+pub fn category(vref_kt: f64) -> char {
+    match vref_kt.round() as i64 {
+        ..=90 => 'A',
+        91..=120 => 'B',
+        121..=140 => 'C',
+        141..=165 => 'D',
+        _ => 'E',
+    }
 }
 
 fn round5(kt: f64) -> f64 {
@@ -123,6 +177,28 @@ fn round5(kt: f64) -> f64 {
 fn vfe_kt(spec: &Spec, notch: u8) -> f64 {
     spec.vfe.get(notch as usize).copied().unwrap_or(1e9) / KT
 }
+
+/// The Cessna 172RG Cutlass's figures, from its 1981 Pilot's Operating Handbook
+/// (Cessna D1194-13-CPS-1758-12/82), section 4, read for this from the scan at
+/// https://blueskyaviation.cz/wp-content/uploads/2023/12/Cessna_172RG_C172RG_Cutlass_1981_POH.pdf
+/// (the one the aircraft's own spec cites). At its 2650 lb maximum weight:
+/// - "Speeds for normal operation" (p. 4-3): normal approach 65-75 KIAS flaps up,
+///   60-70 KIAS flaps 30 deg; short field approach 63 KIAS flaps 30; balked landing
+///   55 KIAS at maximum power, flaps 20; best rate of climb 84 KIAS at sea level.
+/// - "Balked landing" (p. 4-11): full throttle and 2700 rpm, carburettor heat cold,
+///   flaps up to 20 deg, climb at 55 KIAS, the flaps up slowly after 65 KIAS.
+/// - "Before landing" (p. 4-10): gear down below 140 KIAS; flaps 0-10 deg below
+///   130 KIAS, 10-30 deg below 100 KIAS, "as desired" on the approach.
+///
+/// The POH has no instrument approach or holding speeds and no VREF: the initial
+/// and intermediate speeds, the holding speed and VREF are the derived schedule's
+/// estimates (VREF taken as the bottom of the 60-70 KIAS flaps-30 band, for the
+/// stabilized approach's VREF to VREF + 20 kt).
+static C172RG_POH: Handbook = Handbook {
+    title: "Cessna 172RG Pilot's Operating Handbook (1981), section 4",
+    url: "https://blueskyaviation.cz/wp-content/uploads/2023/12/Cessna_172RG_C172RG_Cutlass_1981_POH.pdf",
+    estimates: &[Figure::Clean, Figure::Approach, Figure::Vref, Figure::Hold],
+};
 
 impl Schedule {
     /// From the aircraft as it is (its weight now): the `Spec`'s approach
@@ -146,14 +222,66 @@ impl Schedule {
             approach_kt,
             landing_flaps,
             final_kt,
+            // (most handbooks fly the final at VREF plus 5 kt or more)
+            vref_kt: final_kt - 5.0,
             go_around_flaps: approach_flaps,
+            ga_kt: final_kt,
             climb_kt,
             hold_kt: clean_kt,
             retractable_gear: !s.fixed_gear(),
             climb_fpm: autopilot::level_rate(s) * 196.85,
             max_descent_fpm: if s.is_jet() { 1500.0 } else { 1000.0 },
             retract_kt,
+            flap_deg: s.flaps.to_vec(),
         }
+    }
+
+    /// The type's handbook schedule, where one has been sourced (see the
+    /// handbooks above); the figures it does not give from `derive`.
+    pub fn handbook(p: &Plane) -> Option<Schedule> {
+        let mut s = Schedule::derive(p);
+        match p.spec.keys.first().copied() {
+            Some("c172") if p.spec.name == "Cessna 172RG" => {
+                s.source = ScheduleSource::Handbook(&C172RG_POH);
+                // flaps 10 "as desired" from the intermediate segment (an estimate's speed), 30 to land.
+                s.approach_flaps = 1;
+                s.landing_flaps = 3;
+                s.final_kt = 65.0;
+                s.vref_kt = 60.0;
+                s.go_around_flaps = 2;
+                s.ga_kt = 55.0;
+                s.climb_kt = 84.0;
+                // the flaps come up from 20 slowly once at 65 KIAS.
+                s.retract_kt = vec![0.0, 65.0, 65.0, 65.0];
+                Some(s)
+            }
+            _ => None,
+        }
+    }
+
+    /// The handbook's schedule where there is one, else the derived one.
+    pub fn for_aircraft(p: &Plane) -> Schedule {
+        Schedule::handbook(p).unwrap_or_else(|| Schedule::derive(p))
+    }
+
+    /// Whether a figure is the handbook's (false for a derived schedule and for a handbook's estimates).
+    pub fn from_handbook(&self, f: Figure) -> bool {
+        matches!(self.source, ScheduleSource::Handbook(h) if !h.estimates.contains(&f))
+    }
+
+    /// The approach category (14 CFR 97.3) for this schedule's VREF.
+    pub fn category(&self) -> char {
+        category(self.vref_kt)
+    }
+
+    /// The speed and flaps to hold at an altitude: the holding speed, no faster than
+    /// the FAA's limit there (`max_holding_kt`), with the flaps it takes to fly that
+    /// slowly (the notch whose slowest speed, `retract_kt` of the next, is 5 kt under it).
+    pub fn hold_at(&self, alt_ft: f64) -> (f64, u8) {
+        let kt = self.hold_kt.min(max_holding_kt(alt_ft));
+        let max = self.retract_kt.len().saturating_sub(1) as u8;
+        let flaps = (0..=self.approach_flaps.min(max)).find(|n| self.retract_kt.get(*n as usize + 1).is_none_or(|slow| *slow + 5.0 <= kt)).unwrap_or(self.approach_flaps);
+        (kt, flaps)
     }
 }
 
@@ -580,6 +708,8 @@ pub struct Flyer {
     seg_now: Option<Segment>,
     along_nm: f64,
     stopped: bool,
+    /// where it was at the last step (the flat frame, m)
+    at: Option<DVec2>,
 }
 
 /// Where and how a flight starts: some way before the first fix, on course to it.
@@ -594,6 +724,17 @@ pub struct Start {
     pub to_fix_nm: f64,
 }
 
+/// The minimums a plan is flown to: the pilot's DA or MDA (feet MSL, from the
+/// plate) if entered, else [`TRAINER_DEFAULT_FT`] above the threshold, labelled so.
+pub fn minimums_for(plan: &ApproachPlan, entered_ft: Option<f64>) -> Minimums {
+    let thr_ft = plan.final_app.runway.as_ref().map(|r| r.elev_ft);
+    let kind = if plan.vertical != VerticalGuidance::None { MinimumsKind::Decision } else { MinimumsKind::Descent };
+    match entered_ft {
+        Some(ft) => Minimums { ft, kind, source: MinimumsSource::Entered },
+        None => Minimums { ft: thr_ft.unwrap_or(0.0) + TRAINER_DEFAULT_FT, kind, source: MinimumsSource::TrainerDefault },
+    }
+}
+
 impl Flyer {
     /// A flyer for a plan, an aircraft schedule and an ending. `minimums_ft`:
     /// the pilot's DA or MDA (feet MSL, as the plate prints it), if any.
@@ -601,12 +742,7 @@ impl Flyer {
         let thr_ft = plan.final_app.runway.as_ref().map(|r| r.elev_ft);
         let origin = plan.final_app.runway.as_ref().map(|r| r.threshold).or_else(|| plan.legs.first().map(|l| l.end)).unwrap_or((start.lat, start.lon));
         let flat = Flat::new(origin);
-        let glidepath = plan.vertical != VerticalGuidance::None;
-        let kind = if glidepath { MinimumsKind::Decision } else { MinimumsKind::Descent };
-        let minimums = match minimums_ft {
-            Some(ft) => Minimums { ft, kind, source: MinimumsSource::Entered },
-            None => Minimums { ft: thr_ft.unwrap_or(0.0) + TRAINER_DEFAULT_FT, kind, source: MinimumsSource::TrainerDefault },
-        };
+        let minimums = minimums_for(&plan, minimums_ft);
         let start_xy = flat.xy((start.lat, start.lon));
         let tracks = tracks(&plan, &flat, start_xy);
         let strip = plan.final_app.runway.as_ref().map(|rw| {
@@ -656,6 +792,7 @@ impl Flyer {
             seg_now: None,
             along_nm: 0.0,
             stopped: false,
+            at: None,
         }
     }
 
@@ -703,6 +840,21 @@ impl Flyer {
         self.phase
     }
 
+    /// Whether the minimums have been reached (they can no longer be changed).
+    pub fn minimums_called(&self) -> bool {
+        self.minimums_called
+    }
+
+    /// The pilot's minimums from the plate (feet MSL), or none for the trainer's
+    /// default; false, unchanged, once the minimums have been reached.
+    pub fn set_minimums(&mut self, entered_ft: Option<f64>) -> bool {
+        if self.minimums_called {
+            return false;
+        }
+        self.minimums = minimums_for(&self.plan, entered_ft);
+        true
+    }
+
     /// Everything that happened, in order.
     pub fn events(&self) -> &[Logged] {
         &self.events
@@ -713,12 +865,12 @@ impl Flyer {
         self.t
     }
 
-// (for the coach, the profile strip and the video chapters: steps 3-6)
-#[allow(dead_code)]
+    /// Where it is on the procedure, for the coach and the displays.
     pub fn progress(&self) -> Progress {
         let leg = &self.plan.legs[self.leg.min(self.plan.legs.len() - 1)];
         let to_fix = match (&self.tracks[self.leg].steer, &self.follow) {
             (Steer::Path(_), Some(f)) => Some((f.line.len() - f.s).max(0.0) / NM),
+            (Steer::Direct(fx), _) => self.at.map(|a| (*fx - a).length() / NM),
             _ => None,
         };
         Progress {
@@ -780,6 +932,7 @@ impl Flyer {
         }
         let s = State::of(p);
         let pos = self.pos(p);
+        self.at = Some(pos);
         let alt_ft = s.alt / FT;
         let thr_ft = self.plan.final_app.runway.as_ref().map_or(0.0, |r| r.elev_ft);
         let ground = ground_h.unwrap_or(thr_ft * FT);
@@ -909,7 +1062,7 @@ impl Flyer {
         match &self.tracks[k].steer {
             Steer::Path(line) => self.follow = Some(Follow::new(line.clone(), pos, 24)),
             Steer::Hold(h) => {
-                let v = s.gs.max(tas(self.schedule.hold_kt.max(self.target_kt) * KT, s.alt)) * 1.05;
+                let v = s.gs.max(tas(self.schedule.hold_at(s.alt / FT).0.max(self.target_kt) * KT, s.alt)) * 1.05;
                 let r = turn_radius(v);
                 let l = h.leg_nm(v / KT) * NM;
                 let u = dir(h.inbound_true);
@@ -1213,7 +1366,7 @@ impl Flyer {
                 let mut rate = climb;
                 if self.phase == Phase::GoAround {
                     // the power comes up first: the climb as the speed allows.
-                    let short = (self.schedule.final_kt - 5.0 - s.ias / KT).max(0.0);
+                    let short = (self.schedule.ga_kt - 5.0 - s.ias / KT).max(0.0);
                     rate = (climb * (1.0 - short / 15.0)).max(1.0);
                 }
                 self.set_alt(ap, s, target * FT, rate);
@@ -1406,10 +1559,12 @@ impl Flyer {
                 }
             }
             Phase::Landing => (sc.final_kt, sc.landing_flaps, true),
-            Phase::GoAround => (sc.final_kt, sc.go_around_flaps.min(p.flap_set), p.gear_down && !(s.vs > 1.0 && alt_ft > self.ga_alt + 30.0)),
-            Phase::Missed | Phase::Holding => {
-                let up = if self.phase == Phase::Holding { sc.hold_kt } else { sc.climb_kt };
-                (up, 0, false)
+            Phase::GoAround => (sc.ga_kt, sc.go_around_flaps.min(p.flap_set), p.gear_down && !(s.vs > 1.0 && alt_ft > self.ga_alt + 30.0)),
+            Phase::Missed => (sc.climb_kt, 0, false),
+            // (within the FAA's holding speeds at the missed approach altitude, with flaps where that is slow)
+            Phase::Holding => {
+                let (kt, flaps) = sc.hold_at(self.missed_ft);
+                (kt, flaps, false)
             }
             Phase::Rollout | Phase::Done => (0.0, p.flap_set, true),
         };
@@ -1612,6 +1767,10 @@ pub struct Setup {
     pub hour: Option<f64>,
     /// The weather was given (--weather): else clear skies.
     pub weather_given: bool,
+    /// The briefing opens, paused, once the flight is loaded (not for scripted shots and recordings).
+    pub brief: bool,
+    /// The briefing page it opens on (`--pause-menu briefing:N`, for scripted shots).
+    pub brief_page: usize,
 }
 
 impl Setup {
@@ -1630,19 +1789,29 @@ impl Setup {
             skip_secs: 0.0,
             hour: None,
             weather_given: false,
+            brief: true,
+            brief_page: 0,
         })
     }
 }
 
-/// A trainer flight in the game: the flyer, and whether it still has the aircraft.
+/// A trainer flight in the game: the flyer, its coach, and whether it still has the aircraft.
 pub struct Session {
     pub flyer: Flyer,
     /// Flying; false once it has stopped or handed over (the flight's log is kept).
     pub active: bool,
     /// the game runway's threshold (radians)
     thr: Option<(f64, f64)>,
-    /// events already shown
-    shown: usize,
+    pub coach: crate::approachcoach::Coach,
+    /// The briefing page shown, and whether the briefing still opens by itself once loaded.
+    pub brief_page: usize,
+    pub brief_pending: bool,
+    /// The minimums being typed in the briefing, feet MSL.
+    pub min_edit: f64,
+    /// When it stopped flying (game seconds): the coach's clock runs on from there.
+    pub stopped_at: Option<f64>,
+    /// The coach's words on their way from the voice.
+    pub(crate) speech: Option<crate::approachcoach::Speaking>,
 }
 
 impl Flyer {
@@ -1652,59 +1821,6 @@ impl Flyer {
     }
 }
 
-/// What the pilot is told of an event, if anything.
-fn event_text(fl: &Flyer, e: &Event) -> Option<String> {
-    use crate::i18n::t;
-    Some(match e {
-        Event::Started => {
-            let m = fl.minimums;
-            let kind = match m.kind {
-                MinimumsKind::Decision => t!("trainer.da").to_string(),
-                MinimumsKind::Descent => t!("trainer.mda").to_string(),
-            };
-            let source = match m.source {
-                MinimumsSource::Entered => String::new(),
-                MinimumsSource::TrainerDefault => t!("trainer.default_minimums").to_string(),
-            };
-            t!("trainer.started", fl.plan.title.as_str(), fl.plan.airport.as_str(), kind, m.ft.round(), source)
-        }
-        Event::FixCrossed { fix, alt_ft, ias_kt, .. } => t!("trainer.fix", fix.as_str(), alt_ft.round(), ias_kt.round()),
-        Event::SegmentStarted(sg) => match sg {
-            Segment::Initial => t!("trainer.segment_initial").to_string(),
-            Segment::Intermediate => t!("trainer.segment_intermediate").to_string(),
-            Segment::Final => t!("trainer.segment_final").to_string(),
-            Segment::Missed => t!("trainer.segment_missed").to_string(),
-            Segment::Hold => return None,
-        },
-        Event::ApproachArmed => t!("trainer.apr_armed").to_string(),
-        Event::LocalizerCaptured => t!("trainer.localizer").to_string(),
-        Event::GlideslopeCaptured => t!("trainer.glideslope").to_string(),
-        Event::GlidepathIntercepted => t!("trainer.glidepath").to_string(),
-        Event::Flaps { deg, .. } => t!("trainer.flaps", deg.round()),
-        Event::Gear { down: true } => t!("trainer.gear_down").to_string(),
-        Event::Gear { down: false } => t!("trainer.gear_up").to_string(),
-        Event::Speedbrake { out: true } => t!("trainer.speedbrake_out").to_string(),
-        Event::Speedbrake { out: false } => t!("trainer.speedbrake_in").to_string(),
-        Event::MinimumsReached { .. } => t!("trainer.minimums").to_string(),
-        Event::Visual => t!("trainer.visual").to_string(),
-        Event::GoAround { .. } => t!("trainer.go_around").to_string(),
-        Event::MissedAltitude { alt_ft } => t!("trainer.missed_altitude", alt_ft.round()),
-        Event::HoldEntered { fix, entry } => {
-            let how = match entry {
-                Entry::Direct => t!("trainer.entry_direct").to_string(),
-                Entry::Teardrop => t!("trainer.entry_teardrop").to_string(),
-                Entry::Parallel => t!("trainer.entry_parallel").to_string(),
-            };
-            t!("trainer.hold_entered", fix.as_str(), how)
-        }
-        Event::HoldCircuit { fix, n } => t!("trainer.hold_circuit", fix.as_str(), n),
-        Event::Flare { .. } => t!("trainer.flare").to_string(),
-        Event::Touchdown { sink_fpm, from_threshold_m, off_centreline_m, .. } => t!("trainer.touchdown", sink_fpm.round(), from_threshold_m.round(), off_centreline_m.abs().round()),
-        Event::Stopped { .. } => t!("trainer.stopped").to_string(),
-        Event::HandedOver(_) => t!("trainer.handed_over").to_string(),
-    })
-}
-
 impl crate::Game {
     /// Starts a trainer flight: the aircraft some way before the procedure's
     /// first fix, at its altitude and speed, engines running, in daylight and
@@ -1712,7 +1828,7 @@ impl crate::Game {
     pub(crate) fn start_approach(&mut self, setup: Setup) {
         use crate::i18n::t;
         let probe = Plane::spawn(self.spec, 0.6, -2.1, 1000.0, 0.0, self.spec.approach.0 * 1.6);
-        let schedule = Schedule::derive(&probe);
+        let schedule = Schedule::for_aircraft(&probe);
         // the plan's holds and procedure turns timed at this aircraft's speed, with some wind.
         let opt = approachplan::Options { ground_speed_kt: tas(schedule.approach_kt * KT, 1500.0) / KT * 1.2, ..Default::default() };
         let plan = match approachplan::build_with(&setup.airport, &setup.approach, setup.transition.as_deref(), opt) {
@@ -1754,11 +1870,12 @@ impl crate::Game {
             self.radios.tune_nav(st, self.plane.pos);
         }
         flyer.engage(&mut self.ap, &self.plane);
-        self.trainer = Some(Session { flyer, active: true, thr, shown: 0 });
+        let coach = crate::approachcoach::Coach::new(&flyer.plan, &flyer.schedule, flyer.minimums);
+        let min_edit = flyer.minimums.ft;
+        self.trainer = Some(Session { flyer, active: true, thr, coach, brief_page: setup.brief_page, brief_pending: setup.brief, min_edit, stopped_at: None, speech: None });
         if setup.skip_secs > 0.0 {
             self.approach_skip(setup.skip_secs);
         }
-        self.approach_news();
         self.loading = Some(crate::Loading::new(self.real));
     }
 
@@ -1833,7 +1950,6 @@ impl crate::Game {
             ses.active = false;
         }
         self.trainer = Some(ses);
-        self.approach_news();
         // time back to real time for the landing, and with the pilot's hands.
         if matches!(phase, Phase::Landing | Phase::Rollout | Phase::Done) || r.is_err() {
             self.warp = 1;
@@ -1848,28 +1964,11 @@ impl crate::Game {
         let Some(ses) = self.trainer.as_mut().filter(|s| s.active) else { return };
         ses.active = false;
         ses.flyer.log(Event::HandedOver(Stop::Pilot));
-        self.approach_news();
-    }
-
-    /// The trainer's news on the status line.
-    fn approach_news(&mut self) {
-        let Some(ses) = self.trainer.as_mut() else { return };
-        let mut said = None;
-        for l in &ses.flyer.events()[ses.shown..] {
-            if let Some(s) = event_text(&ses.flyer, &l.event) {
-                said = Some(s);
-            }
-        }
-        ses.shown = ses.flyer.events().len();
-        if let Some(s) = said {
-            self.status = s;
-            self.status_until = self.real + 6.0;
-        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::approachplan::Options;
     use crate::nav::{nav_reading, Station};
@@ -1899,22 +1998,22 @@ mod tests {
         looping: bool,
     }
 
-    struct Run {
-        fl: Flyer,
+    pub(crate) struct Run {
+        pub(crate) fl: Flyer,
         samples: Vec<Sample>,
-        name: String,
+        pub(crate) name: String,
     }
 
     /// How a test flight is set up.
-    struct Case<'a> {
-        apt: &'a str,
-        app: &'a str,
-        trans: Option<&'a str>,
-        key: &'a str,
-        ending: Ending,
-        minimums: Option<f64>,
+    pub(crate) struct Case<'a> {
+        pub(crate) apt: &'a str,
+        pub(crate) app: &'a str,
+        pub(crate) trans: Option<&'a str>,
+        pub(crate) key: &'a str,
+        pub(crate) ending: Ending,
+        pub(crate) minimums: Option<f64>,
         /// wind from (degrees true), knots
-        wind: Option<(f64, f64)>,
+        pub(crate) wind: Option<(f64, f64)>,
     }
 
     /// The plan built for an aircraft: holds and turns timed at its approach speed with the autopilot's bank.
@@ -1924,9 +2023,14 @@ mod tests {
     }
 
     fn fly(c: Case, secs: f64) -> Run {
+        fly_with(c, secs, |_, _| {})
+    }
+
+    /// A flight, with a look at it every tenth of a second (for the coach).
+    pub(crate) fn fly_with(c: Case, secs: f64, mut each: impl FnMut(&Flyer, &Plane)) -> Run {
         let spec = crate::aircraft::by_key(c.key).unwrap();
         let probe = Plane::spawn(spec, 0.6, -2.1, 1000.0, 0.0, spec.approach.0 * 1.6);
-        let sched = Schedule::derive(&probe);
+        let sched = Schedule::for_aircraft(&probe);
         let plan = plan_for(c.apt, c.app, c.trans, &sched);
         let start = Flyer::start_of(&plan, &sched, 60.0).unwrap();
         let mut p = Plane::spawn(spec, start.lat.to_radians(), start.lon.to_radians(), start.alt_ft * FT, start.course.to_radians(), tas(start.ias_kt * KT, start.alt_ft * FT));
@@ -1958,6 +2062,9 @@ mod tests {
             }
             p.notes.clear();
             p.shed.clear();
+            if k % 12 == 0 {
+                each(&fl, &p);
+            }
             if (k % 240 == 0 || (k % 30 == 0 && fl.phase == Phase::Landing)) && std::env::var("FLY_TRACE").is_ok() {
                 let s = State::of(&p);
                 println!("{:6.0} {:?} leg {} alt {:.0} vs {:.0} ias {:.0} tgt {:.0}/{:.0} ap {:?}/{:?} alt {:.0} vs {:.0} cap {} flaps {} gear {} trk {:.0} gps {:.0} along {:.2} path {:?} pitch {:.1} alpha {:.1} thr {:.2}", fl.t, fl.phase, fl.leg, s.alt / FT, s.vs * 196.85, s.ias / KT, fl.target_ft, fl.target_kt, ap.lat, ap.vert, ap.alt / FT, ap.vs * 196.85, ap.alt_cap, p.flap_set, p.gear_down, s.trk, ap.gps_trk.unwrap_or(0.0), fl.along_nm, fl.path_ft.map(|x| x.round()), s.pitch.to_degrees(), p.alpha.to_degrees(), p.throttle);
@@ -2098,11 +2205,45 @@ mod tests {
     fn schedules() {
         for spec in crate::aircraft::BUILTIN.iter().filter(|s| s.rocket().is_none()) {
             let p = Plane::spawn(spec, 0.6, -2.1, 1000.0, 0.0, spec.approach.0 * 1.6);
-            let s = Schedule::derive(&p);
-            println!("{:16} clean {:.0}  flaps {} {:.0}  flaps {} {:.0}  climb {:.0}  {:?}", spec.name, s.clean_kt, s.approach_flaps, s.approach_kt, s.landing_flaps, s.final_kt, s.climb_kt, s.retract_kt.iter().map(|k| k.round()).collect::<Vec<_>>());
+            let s = Schedule::for_aircraft(&p);
+            let vs = |n: u8| p.stall_ias_at(spec.flap_frac(n)) / KT;
+            let (h6, f6) = s.hold_at(5000.0);
+            let (h14, f14) = s.hold_at(10000.0);
+            println!(
+                "{:16} {} cat {}  clean {:.0}  flaps {} {:.0}  flaps {} {:.0} vref {:.0}  ga flaps {} {:.0}  climb {:.0}  hold {:.0}/{} {:.0}/{}  {:?}  vs {:.0}/{:.0}",
+                spec.name,
+                if matches!(s.source, ScheduleSource::Handbook(_)) { "handbook" } else { "derived " },
+                s.category(),
+                s.clean_kt,
+                s.approach_flaps,
+                s.approach_kt,
+                s.landing_flaps,
+                s.final_kt,
+                s.vref_kt,
+                s.go_around_flaps,
+                s.ga_kt,
+                s.climb_kt,
+                h6,
+                f6,
+                h14,
+                f14,
+                s.retract_kt.iter().map(|k| k.round()).collect::<Vec<_>>(),
+                vs(s.go_around_flaps),
+                vs(s.landing_flaps)
+            );
             assert!(s.final_kt <= s.approach_kt && s.approach_kt <= s.clean_kt, "{}", spec.name);
             assert!(s.approach_kt < vfe_kt(spec, s.approach_flaps) && s.final_kt < vfe_kt(spec, s.landing_flaps), "{}", spec.name);
+            assert!(s.vref_kt <= s.final_kt && s.ga_kt > vs(s.go_around_flaps), "{}", spec.name);
+            // AIM 5-3-8: 200 kt to 6,000 ft, 230 kt to 14,000 ft; with the flaps that makes flyable.
+            assert!(h6 <= 200.0 && h14 <= 230.0, "{}", spec.name);
+            for (kt, f) in [(h6, f6), (h14, f14)] {
+                assert!(kt > 1.15 * vs(f) && kt < vfe_kt(spec, f), "{} holds at {kt} with flaps {f}", spec.name);
+            }
         }
+        assert_eq!(max_holding_kt(6000.0), 200.0);
+        assert_eq!(max_holding_kt(6001.0), 230.0);
+        assert_eq!(max_holding_kt(14001.0), 265.0);
+        assert_eq!((category(90.0), category(91.0), category(121.0), category(141.0), category(166.0)), ('A', 'B', 'C', 'D', 'E'));
     }
 
     #[test]
