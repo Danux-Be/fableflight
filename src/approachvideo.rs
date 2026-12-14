@@ -97,6 +97,56 @@ impl View {
     }
 }
 
+/// How hard the picture is compressed: its quality against the file's size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Picture {
+    /// As good as lossless to the eye: the largest files (about 48 MB a minute at 1080p30).
+    Best,
+    /// Hard to tell from `Best` at normal viewing, about a third smaller: the default.
+    #[default]
+    High,
+    /// About a third of `Best`'s size, for sending and uploading: a little soft in fine detail.
+    Compact,
+}
+
+impl Picture {
+    pub fn parse(s: &str) -> Option<Picture> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "best" | "max" | "archive" => Some(Picture::Best),
+            "high" | "default" => Some(Picture::High),
+            "compact" | "small" => Some(Picture::Compact),
+            _ => None,
+        }
+    }
+
+    pub fn arg(self) -> &'static str {
+        match self {
+            Picture::Best => "best",
+            Picture::High => "high",
+            Picture::Compact => "compact",
+        }
+    }
+
+    /// x264's constant rate factor (lower: better and larger).
+    fn crf(self) -> u32 {
+        match self {
+            Picture::Best => 18,
+            Picture::High => 21,
+            Picture::Compact => 25,
+        }
+    }
+
+    /// The bit rate of the encoders that take one, bits a pixel.
+    fn bits_per_pixel(self) -> f64 {
+        match self {
+            Picture::Best => 0.15,
+            Picture::High => 0.10,
+            Picture::Compact => 0.06,
+        }
+    }
+}
+
 /// What is drawn over the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overlays {
@@ -194,6 +244,9 @@ pub struct Opts {
     /// ffmpeg, if not on the PATH.
     #[serde(default)]
     pub ffmpeg: Option<PathBuf>,
+    /// The picture's quality against the file's size (`best`, `high`, `compact`).
+    #[serde(default)]
+    pub picture: Picture,
 }
 
 fn ultra() -> String {
@@ -206,7 +259,7 @@ fn tile_timeout() -> f64 {
 
 impl Opts {
     pub fn new(out: PathBuf) -> Opts {
-        Opts { out, width: 1920, height: 1080, fps: 30, overlays: Overlays::training(), view: View::Cockpit, head_motion: false, max_seconds: None, quality: ultra(), tile_timeout_s: TILE_TIMEOUT_S, ffmpeg: None }
+        Opts { out, width: 1920, height: 1080, fps: 30, overlays: Overlays::training(), view: View::Cockpit, head_motion: false, max_seconds: None, quality: ultra(), tile_timeout_s: TILE_TIMEOUT_S, ffmpeg: None, picture: Picture::default() }
     }
 
     pub fn dt(&self) -> f64 {
@@ -304,6 +357,7 @@ impl Job {
         push("--video-view", v.view.arg().into());
         push("--graphics", v.quality.clone());
         push("--video-tile-timeout", fmt_num(v.tile_timeout_s));
+        push("--video-quality", v.picture.arg().into());
         if let Some(s) = v.max_seconds {
             push("--video-max-seconds", fmt_num(s));
         }
@@ -802,12 +856,13 @@ impl Encoder {
         ENCODERS.iter().find(|e| e.0 == self).map_or("libx264", |e| e.1)
     }
 
-    /// Its options: x264 by quality, the others by bit rate (about 0.15 bit a pixel).
-    pub fn args(self, w: u32, h: u32, fps: u32) -> Vec<String> {
-        let kbps = ((w as f64 * h as f64 * fps as f64 * 0.15) / 1000.0).round().max(1500.0) as u64;
+    /// Its options: x264 by quality, the others by bit rate (0.15 bit a pixel at the best).
+    pub fn args(self, w: u32, h: u32, fps: u32, q: Picture) -> Vec<String> {
+        let kbps = ((w as f64 * h as f64 * fps as f64 * q.bits_per_pixel()) / 1000.0).round().max(1500.0 * q.bits_per_pixel() / 0.15) as u64;
+        let crf = q.crf().to_string();
         let mut a: Vec<String> = vec!["-c:v".into(), self.name().into()];
         match self {
-            Encoder::X264 => a.extend(["-preset", "medium", "-crf", "18", "-tune", "film", "-profile:v", "high"].map(String::from)),
+            Encoder::X264 => a.extend(["-preset", "medium", "-crf", crf.as_str(), "-tune", "film", "-profile:v", "high"].map(String::from)),
             _ => a.extend(["-b:v".to_string(), format!("{kbps}k"), "-maxrate".into(), format!("{}k", kbps * 3 / 2), "-bufsize".into(), format!("{}k", kbps * 2)]),
         }
         a.extend(["-g".to_string(), (fps * 2).to_string()]);
@@ -843,10 +898,10 @@ pub fn find_ffmpeg(given: Option<&Path>) -> Option<PathBuf> {
 pub const NO_FFMPEG: &str = "ffmpeg was not found on the PATH. Install it (Windows: winget install ffmpeg; macOS: brew install ffmpeg; Linux: your package manager, e.g. apt install ffmpeg or dnf install ffmpeg) or pass --ffmpeg PATH.";
 
 /// The arguments that turn raw RGB frames on standard input into an H.264 file (no sound yet).
-pub fn encode_args(enc: Encoder, w: u32, h: u32, fps: u32, out: &Path) -> Vec<String> {
+pub fn encode_args(enc: Encoder, w: u32, h: u32, fps: u32, q: Picture, out: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"].map(String::from).into();
     a.extend(["-video_size".to_string(), format!("{w}x{h}"), "-framerate".into(), fps.to_string(), "-i".into(), "-".into(), "-an".into()]);
-    a.extend(enc.args(w, h, fps));
+    a.extend(enc.args(w, h, fps, q));
     a.extend(["-pix_fmt", "yuv420p"].map(String::from));
     a.push(out.to_string_lossy().into_owned());
     a
@@ -862,6 +917,7 @@ pub struct MuxIn<'a> {
     pub images: Option<u32>,
     pub enc: Encoder,
     pub size: (u32, u32),
+    pub picture: Picture,
 }
 
 /// The arguments that put the picture, the sound, the subtitles and the
@@ -897,7 +953,7 @@ pub fn mux_args(m: &MuxIn, out: &Path) -> Vec<String> {
     a.extend(["-map_metadata".to_string(), meta.to_string(), "-map_chapters".into(), meta.to_string()]);
     match m.images {
         Some(fps) => {
-            a.extend(m.enc.args(m.size.0, m.size.1, fps));
+            a.extend(m.enc.args(m.size.0, m.size.1, fps, m.picture));
             a.extend(["-pix_fmt", "yuv420p"].map(String::from));
         }
         None => a.extend(["-c:v", "copy"].map(String::from)),
@@ -1189,7 +1245,7 @@ impl Recorder {
         self.sink = Some(match (&self.ffmpeg, self.encoder) {
             (Some(f), Some(enc)) => {
                 let file = self.parts.join("video.mp4");
-                let mut child = Command::new(f).args(encode_args(enc, w, h, fps, &file)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().map_err(|e| format!("{}: {e}", f.display()))?;
+                let mut child = Command::new(f).args(encode_args(enc, w, h, fps, self.opts.picture, &file)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().map_err(|e| format!("{}: {e}", f.display()))?;
                 let stdin = child.stdin.take().ok_or("ffmpeg took no input")?;
                 Sink::Ffmpeg { child, stdin, file }
             }
@@ -1574,7 +1630,7 @@ impl crate::Game {
                     }
                     let ff = v.ffmpeg.clone().ok_or("no ffmpeg")?;
                     let enc = v.encoder.unwrap_or(Encoder::X264);
-                    let args = mux_args(&MuxIn { video: &file, audio: Some(&audio), subs, meta: &meta, images: None, enc, size: (v.opts.width, v.opts.height) }, &v.opts.out);
+                    let args = mux_args(&MuxIn { video: &file, audio: Some(&audio), subs, meta: &meta, images: None, enc, size: (v.opts.width, v.opts.height), picture: v.opts.picture }, &v.opts.out);
                     let st = Command::new(&ff).args(&args).stdin(Stdio::null()).status().map_err(|e| e.to_string())?;
                     if !st.success() {
                         return Err(format!("ffmpeg could not put the video together ({st})"));
@@ -1591,7 +1647,7 @@ impl crate::Game {
                     let rel = |p: &Path| keep.join(p.strip_prefix(&v.parts).unwrap_or(p));
                     let pattern = rel(&dir).join("f%06d.jpg");
                     let (a, s, mt) = (rel(&audio), subs.map(|_| srt_p.clone()), rel(&meta));
-                    let args = mux_args(&MuxIn { video: &pattern, audio: Some(&a), subs: s.as_deref(), meta: &mt, images: Some(v.opts.fps), enc: Encoder::X264, size: (v.opts.width, v.opts.height) }, &v.opts.out);
+                    let args = mux_args(&MuxIn { video: &pattern, audio: Some(&a), subs: s.as_deref(), meta: &mt, images: Some(v.opts.fps), enc: Encoder::X264, size: (v.opts.width, v.opts.height), picture: v.opts.picture }, &v.opts.out);
                     let cmd = shown_command("ffmpeg", &args);
                     let _ = std::fs::write(keep.join("make-video.txt"), format!("{NO_FFMPEG}\n\nThen, to make the MP4:\n\n{cmd}\n"));
                     sum.ffmpeg_command = Some(cmd);
@@ -2284,13 +2340,17 @@ mod tests {
         assert_eq!(choose_encoder(list), Some(Encoder::X264));
         assert_eq!(choose_encoder(" V....D h264_mf   H264 via MediaFoundation\n"), Some(Encoder::MediaFoundation));
         assert_eq!(choose_encoder(" A....D aac  AAC\n V....D libx264rgb  x264 RGB"), None);
-        let a = encode_args(Encoder::X264, 1280, 720, 30, Path::new("/t/v.mp4"));
+        let a = encode_args(Encoder::X264, 1280, 720, 30, Picture::High, Path::new("/t/v.mp4"));
         let has = |a: &[String], k: &str, v: &str| a.windows(2).any(|w| w[0] == k && w[1] == v);
         assert!(has(&a, "-video_size", "1280x720") && has(&a, "-pix_fmt", "yuv420p") && has(&a, "-c:v", "libx264") && has(&a, "-i", "-"));
         assert_eq!(a.last().unwrap(), "/t/v.mp4");
-        let b = Encoder::OpenH264.args(1920, 1080, 30);
+        assert!(has(&a, "-crf", "21"), "{a:?}");
+        let b = Encoder::OpenH264.args(1920, 1080, 30, Picture::Best);
         assert!(has(&b, "-b:v", "9331k"), "{b:?}");
-        let m = mux_args(&MuxIn { video: Path::new("/t/v.mp4"), audio: Some(Path::new("/t/a.wav")), subs: Some(Path::new("/t/s.srt")), meta: Path::new("/t/m.txt"), images: None, enc: Encoder::X264, size: (1280, 720) }, Path::new("/o/K S.mp4"));
+        // a smaller file on request: by quality with x264, by bit rate with the others
+        assert!(has(&Encoder::X264.args(1920, 1080, 30, Picture::Compact), "-crf", "25") && has(&Encoder::OpenH264.args(1920, 1080, 30, Picture::High), "-b:v", "6221k"));
+        assert_eq!((Picture::parse("Small"), Picture::parse("best"), Picture::parse("4k"), Picture::default().arg()), (Some(Picture::Compact), Some(Picture::Best), None, "high"));
+        let m = mux_args(&MuxIn { video: Path::new("/t/v.mp4"), audio: Some(Path::new("/t/a.wav")), subs: Some(Path::new("/t/s.srt")), meta: Path::new("/t/m.txt"), images: None, enc: Encoder::X264, size: (1280, 720), picture: Picture::High }, Path::new("/o/K S.mp4"));
         assert!(has(&m, "-map", "1:a:0") && has(&m, "-map", "2:s:0") && has(&m, "-map_chapters", "3") && has(&m, "-c:v", "copy") && has(&m, "-c:s", "mov_text") && has(&m, "-movflags", "+faststart"));
         let fi = m.iter().position(|x| x == "ffmetadata").unwrap();
         assert_eq!((m[fi - 1].as_str(), m[fi + 1].as_str(), m[fi + 2].as_str()), ("-f", "-i", "/t/m.txt"));
@@ -2298,7 +2358,7 @@ mod tests {
         // the video not cut short where the captions end
         assert!(!m.iter().any(|x| x == "-shortest"));
         // from images, with no sound: encoded here, chapters still.
-        let m = mux_args(&MuxIn { video: Path::new("f%06d.jpg"), audio: None, subs: None, meta: Path::new("m.txt"), images: Some(24), enc: Encoder::X264, size: (1280, 720) }, Path::new("o.mp4"));
+        let m = mux_args(&MuxIn { video: Path::new("f%06d.jpg"), audio: None, subs: None, meta: Path::new("m.txt"), images: Some(24), enc: Encoder::X264, size: (1280, 720), picture: Picture::Best }, Path::new("o.mp4"));
         assert!(has(&m, "-framerate", "24") && has(&m, "-map_chapters", "1") && has(&m, "-crf", "18") && !m.contains(&"aac".to_string()));
         assert_eq!(shown_command("ffmpeg", &["-i".into(), "a b.wav".into(), "x".into()]), "ffmpeg -i \"a b.wav\" x");
         let p = std::ffi::OsString::from("/nonexistent-a:/nonexistent-b");

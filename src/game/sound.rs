@@ -160,6 +160,8 @@ impl Game {
             fire,
             rain: if in_menu { 0.0 } else { self.cam_rain },
             hail: if in_menu { 0.0 } else { self.cam_hail },
+            // a video: the coach's narration stands clear of the engine and the rain
+            duck: if self.video.is_some() { 1.0 } else { 0.0 },
             warn: self.warn,
         };
         if let Some(a) = &self.audio {

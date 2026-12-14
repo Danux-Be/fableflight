@@ -120,6 +120,9 @@ pub struct Params {
     /// rain falling where the camera is 0..1, and how much of it is hail 0..1
     pub rain: f32,
     pub hail: f32,
+    /// how far the aircraft and the weather drop under a voice on the radio:
+    /// 0 not at all (flying), 1 by `DUCK_DB` (a video's narration)
+    pub duck: f32,
     pub warn: Warn,
 }
 
@@ -261,6 +264,8 @@ const DT: f32 = 1.0 / RATE as f32;
 const TICK: u32 = 64;
 const TICK_DT: f32 = TICK as f32 * DT;
 const MAX_VOICES: usize = 32;
+/// The aircraft and the weather under a narrated voice: 9 dB down.
+const DUCK: f32 = 0.355;
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -1673,6 +1678,9 @@ struct Synth {
     rain: Rain,
     /// the thunder heard through the cabin's walls
     thunder_lp: [f32; 2],
+    /// the aircraft's and the weather's level under a voice on the radio (1: not ducked), and how fast it goes down and comes back
+    duck: f32,
+    duck_k: [f32; 2],
     cab: Cabin,
     dist_gain: f32,
     lim: f32,
@@ -1707,6 +1715,8 @@ impl Synth {
             world: World { lp_boom: 0.0, lp_boom2: 0.0, lp_wind: 0.0, booms: Vec::new(), crackle: 0.0, thunder: Vec::new(), nukes: Vec::new(), echo: vec![0.0; RATE as usize * 2], echo_pos: 0, echo_lp: 0.0 },
             rain: Rain::new(),
             thunder_lp: [0.0; 2],
+            duck: 1.0,
+            duck_k: [1.0 - decay(0.12), 1.0 - decay(0.5)],
             cab: Cabin::new(),
             dist_gain: 1.0,
             lim: 0.0,
@@ -1852,6 +1862,7 @@ impl Synth {
         sm(&mut p.fire, t.fire, 0.3);
         sm(&mut p.rain, t.rain, 0.6);
         sm(&mut p.hail, t.hail, 0.6);
+        p.duck = t.duck;
         sm(&mut p.n1, t.n1, 0.12);
         sm(&mut p.burner, t.burner, 0.05);
         (p.jet, p.fighter, p.vne) = (t.jet, t.fighter, t.vne);
@@ -2018,6 +2029,13 @@ impl Iterator for Synth {
         let rn = ro * (1.0 - x) + ri * x;
         l += rn;
         r += rn * 0.9 + ro * 0.1 * (1.0 - x);
+        // Under a voice on the radio the aircraft and the weather step back
+        // (where asked: a video's narration), and come up again after it;
+        // the warnings do not.
+        let under = if self.radio.is_some() && p.live > 0.5 { 1.0 - p.duck.clamp(0.0, 1.0) * (1.0 - DUCK) } else { 1.0 };
+        self.duck += (under - self.duck) * if under < self.duck { self.duck_k[0] } else { self.duck_k[1] };
+        l *= self.duck;
+        r *= self.duck;
         let alarm = self.alarms.sample(&p.warn) * (0.55 + 0.45 * x) * 0.32;
         l += alarm;
         r += alarm;
@@ -2128,6 +2146,32 @@ mod tests {
         // and it ends
         level(&mut s, 1.0);
         assert!(s.radio.is_none() && shared.radio.lock().is_empty());
+    }
+
+    #[test]
+    fn narration_ducks_the_aircraft_only_where_asked() {
+        let tone: Vec<f32> = (0..24_000).map(|i| (TAU * 1000.0 * i as f32 / 24_000.0).sin() * 0.5).collect();
+        let run = |duck: f32| {
+            let shared = Arc::new(Shared::default());
+            let p = Params { master: 1.0, live: 1.0, duck, ..Default::default() };
+            *shared.params.lock() = p;
+            shared.radio.lock().push_back(radio::Transmission::new(tone.clone(), 24_000, radio::Station::INTERCOM, 1.0, 1));
+            let mut s = Synth::new(shared);
+            (s.t, s.p) = (p, p);
+            let mut go = |s: &mut Synth, secs: f32| (0..(secs * RATE as f32) as usize * 2).for_each(|_| { s.next(); });
+            go(&mut s, 0.7);
+            let (said, under) = (s.radio.is_some(), s.duck);
+            go(&mut s, 3.0);
+            (said, under, s.radio.is_none(), s.duck)
+        };
+        // a video's narration: 9 dB down under the voice, and back up after it
+        let (said, under, over, after) = run(1.0);
+        assert!(said && over, "the voice: {said} {over}");
+        assert!((20.0 * under.log10() + 9.0).abs() < 0.6, "under the voice {:.1} dB", 20.0 * under.log10());
+        assert!(after > 0.97, "after it {after}");
+        // flying: the radio leaves the aircraft's sound alone
+        let (_, under, _, after) = run(0.0);
+        assert_eq!((under, after), (1.0, 1.0));
     }
 
     #[test]
