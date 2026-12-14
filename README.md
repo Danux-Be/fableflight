@@ -151,7 +151,7 @@ cargo run --release
 | `--fly-approach KSFO,I28R[,ARCHI]` | Approach trainer: watch that approach flown (`--hand` to fly it, `--missed` or `--surprise SEED` for the missed approach, `--minimums FT` from the plate, `--approach-skip SECS\|final`, `--approach-student clean\|low,drift,fast` to watch a scripted student fly it with those mistakes while the trainer coaches) |
 | `--pick-approach "Monterey"` | Approach trainer's start screen on the approach found from those words |
 | `--trainer-overlays gates,profile,plate` | The trainer's overlays for this run: any of `gates`, `profile` and `plate`, or `all` or `none`; `bare` hides every overlay, the coach's card included |
-| `--approach-video OUT.mp4` | With `--fly-approach` or `--pick-approach`: save that flight as a video (`--video-size`, `--video-fps`, `--video-overlays`, `--video-view`, `--video-max-seconds`, `--video-tile-timeout SECS` for the longest a frame waits for the scenery, 30 by default, `--video-head-motion` for a little head movement, `--ffmpeg`) |
+| `--approach-video OUT.mp4` | With `--fly-approach` or `--pick-approach`: save that flight as a video (`--video-size`, `--video-fps`, `--video-overlays`, `--video-view cockpit\|chase\|cuts\|360` ([360°](#360-videos)), `--video-max-seconds`, `--video-tile-timeout SECS` for the longest a frame waits for the scenery, 30 by default, `--video-head-motion` for a little head movement, `--ffmpeg`) |
 | `--make-approach-video "KSFO 28R"` | A training video with no window, from a city, airport or runway ([below](#approach-training-videos)) |
 | `FABLE_GOOGLE_KEY` | Enable Google 3D Tiles |
 | `FABLE_GPU_TIMES=1` | Log GPU time per render stage |
@@ -188,6 +188,24 @@ It finds the airport, the runway (or the one with the best guided approach), its
 With an AI assistant connected through `fableflight-mcp`, ask *"make an approach training video for Monterey"*; the bridge has `resolve_approach`, `make_approach_video`, `video_status` and `video_cancel` for this, and the game need not be running. See [docs/mcp.md](docs/mcp.md#approach-training-videos) for the tools, the JSON answers and the exit codes.
 
 You need **ffmpeg** on the PATH (without it the frames, sound and subtitles are kept with the command that joins them). A GPU is strongly recommended: every frame is drawn at full quality and waits for the scenery, and with software rendering that is about 2.2 to 3.5 seconds a frame, so hours for a whole approach. The coach's narration needs the voice pack (`fablegame --atc-install`, or Settings > Sound); without it the video has captions and subtitles but no voice.
+
+### 360° videos
+
+`--video-view 360` (or **360°** in the Save as video window) makes a spherical video from the pilot's seat that the viewer can look around in:
+
+```sh
+fablegame --make-approach-video "KSFO 28R" --video-view 360
+fablegame --make-approach-video "Monterey" --video-view 360 --video-size 5760x2880
+```
+
+Each frame is drawn six times, once for each face of a cube around the pilot's eye (ahead, right, behind, left, up, down), and the faces are joined into one 2:1 equirectangular picture with ahead at the centre. The cube turns with the aircraft, so the panel stays ahead while the world rolls and pitches around it. The size is 3840x1920 by default; 1920x960 and 5760x2880 work, as does any other size twice as wide as it is high. The head stays still, the picture is mono (not 3D), and the captions, profile strip, plate and notice are left out because they are flat pictures that would be bent out of shape: the coach is still in the narration and in the subtitles saved beside the video, and the fix gates are kept because they are drawn in the scene. Six faces make a frame about six times as slow to render as a flat one.
+
+The file is tagged as a 360° video (Spherical Video V1 and V2 metadata), so players and YouTube show it as one. To watch it:
+
+- **YouTube:** upload the file as it is. YouTube takes longer to process a 360° video than a flat one; until it has finished, the video plays as a flat, stretched picture. On a computer, drag the picture or press W, A, S, D to look around; on a phone, move the phone or drag with a finger; in a headset, open it in the YouTube app.
+- **VLC** (3.0 or later) and most headset players open the file directly; drag with the mouse to look around.
+
+If a video was joined without the tag (by hand, after a run without ffmpeg), `fablegame --tag-360 FILE.mp4` adds it.
 
 Minimums are not in the FAA data: give the DA or MDA from the current plate with `--minimums`. Without it the trainer uses its own default, 200 ft above the threshold, and the video and the answer say it is not a published minimum.
 

@@ -143,9 +143,10 @@ SFO"`, `"KSFO I28R"`), and optionally `aircraft`, `transition` (or `"none"`),
 once round its hold where it has one; `surprise`, or `maybe`, the start screen's
 name for it) and `surprise_seed`, `minimums_ft`,
 `start` (`faf`, `start` or seconds), `hour`, `weather`, `size` (`720p`,
-`1080p`, `4k`, `WxH`), `fps`, `overlays` (`default`, `clean` or a list of
+`1080p`, `4k`, `WxH`; for a 360° video a size twice as wide as it is high,
+3840x1920 by default), `fps`, `overlays` (`default`, `clean` or a list of
 `coach`, `gates`, `profile`, `plate`, `notice`), `view` (`cockpit`, `chase`,
-`cuts`), `max_seconds`, `out` (a folder or an `.mp4` file), `offline` and
+`cuts`, or `360` for a 360° video, see below), `max_seconds`, `out` (a folder or an `.mp4` file), `offline` and
 `lang`.  A render takes minutes with a GPU and hours without one (about 2.2 to
 3.5 s a frame in software), so poll `video_status` about once a minute.  A job
 goes on if the bridge stops; its file lands where the plan said.
@@ -154,6 +155,24 @@ Asking an assistant is enough: *"Make an approach training video for
 Monterey."*  If the words fit several airports, the answer is
 `status: "ambiguous"` with the choices, and the assistant asks which one and
 calls again with that choice's `query`.
+
+### 360° videos
+
+With `view: "360"` (`--video-view 360`) the video is spherical: every frame is
+drawn as six 90° views from the pilot's eye (ahead, right, behind, left, up,
+down) and joined into one 2:1 equirectangular picture, ahead at its centre.
+The views turn with the aircraft, the head stays still, and it is mono.  The
+size is 3840x1920 unless `size` is given (1920x960 and 5760x2880 work, and any
+size twice as wide as it is high).  Only the fix gates are drawn, since they
+are in the scene; the coach is in the narration and the subtitles.  A frame
+takes about six times as long as a flat one, and the plan's pace note says so.
+The file carries the Spherical Video V1 and V2 tags (written by the game after
+ffmpeg joins the video, since ffmpeg cannot add them itself), so YouTube, VLC
+and headset players treat it as 360°.  YouTube needs extra time after the
+upload to process a 360° video, and plays it flat until then; on a computer
+the viewer drags the picture or presses W, A, S, D to look around, and on a
+phone moves the phone.  `fablegame --tag-360 FILE.mp4` tags a file joined by
+hand.
 
 ### The command
 
@@ -208,8 +227,8 @@ transition, whether it is generated, vertical guidance, the CIFP cycle and the
 `note`), `out`, `job` (the video job's settings), `alternatives` (the
 airport's other approaches, each with its `query`), `notes` and `dry_run`.
 After a render it also has `path`, `summary` (the file's size, length, frames,
-encoder, subtitles, chapters, narration check, scenery waits, pace and what is
-missing) and `debrief` (the flight's segment-by-segment debrief when the video
+encoder, subtitles, chapters, narration check, scenery waits, pace, what is
+missing and, for a 360° video, `projection: "equirectangular"`) and `debrief` (the flight's segment-by-segment debrief when the video
 lasted to the flight's end, with `debrief_note`).
 
 ```json
