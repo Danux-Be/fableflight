@@ -114,6 +114,7 @@ pub struct Globals {
     pub moon: [f32; 4],
     /// explosion volume east and north axes
     pub vol_e: [f32; 4],
+    /// w = 1: a view of a 360° video's cube, drawn without the vignette (video360.rs)
     pub vol_n: [f32; 4],
     /// the aircraft's own shadow map
     pub pshadow_vp: [[f32; 4]; 4],

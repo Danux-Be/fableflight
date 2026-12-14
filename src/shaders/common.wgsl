@@ -23,7 +23,7 @@ struct Globals {
   cam_delta: vec4f,  // xyz camera movement since last frame, w = 1 if history is usable
   moon: vec4f,       // xyz direction to the moon, w illuminance
   vol_e: vec4f,      // volume east axis
-  vol_n: vec4f,      // volume north axis
+  vol_n: vec4f,      // volume north axis, w = 1 for a view of a 360° video's cube (no vignette)
   pshadow_vp: mat4x4f, // the aircraft's own shadow map
   pshadow: vec4f,    // texel size (m), depth bias, share of the layer used, w = 1 when in use
   taa: vec4f,        // xy this frame's sub-pixel offset (uv), z = 1 if the frame history is usable, w = 1 if the aircraft is drawn

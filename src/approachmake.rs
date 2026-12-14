@@ -45,7 +45,7 @@ pub const DEFAULT_AIRCRAFT: &str = "c172";
 pub const NOTICE: &str = "For familiarisation only: not for navigation, and no substitute for current charts or instruction. The procedure comes from the FAA's coded instrument procedures (CIFP), which the FAA marks not for navigation; procedures change every 28 days.";
 
 /// The command's options, for `--help` and the errors.
-pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none] [--missed | --surprise [SEED] | --ending land|missed|surprise|maybe] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
+pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none] [--missed | --surprise [SEED] | --ending land|missed|surprise|maybe] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts|360] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
 
 /// The software renderer's pace measured here (llvmpipe under xvfb, 640x360 to 1280x720), s a frame.
 pub const SOFTWARE_PACE: (f64, f64) = (2.2, 3.5);
@@ -161,7 +161,7 @@ pub fn parse(v: &[String]) -> Result<Request, String> {
             "--video-overlays" => r.overlays = Some(Overlays::parse(&val(i, flag)?)?),
             "--video-view" => {
                 let s = val(i, flag)?;
-                r.view = Some(View::parse(&s).ok_or_else(|| format!("{flag}: expected cockpit, chase or cuts, got '{s}'"))?);
+                r.view = Some(View::parse(&s).ok_or_else(|| format!("{flag}: expected cockpit, chase, cuts or 360, got '{s}'"))?);
             }
             "--video-max-seconds" => r.max_seconds = Some(num(i, flag)?.max(0.1)),
             "--video-tile-timeout" => r.tile_timeout_s = Some(num(i, flag)?.clamp(0.0, 600.0)),
@@ -186,6 +186,9 @@ pub fn parse(v: &[String]) -> Result<Request, String> {
     }
     if r.query.is_empty() {
         return Err("--make-approach-video needs a city, an airport or a runway".into());
+    }
+    if r.view == Some(View::Sphere) {
+        video::sphere_size(r.size)?;
     }
     Ok(r)
 }
@@ -345,6 +348,10 @@ pub fn plan(r: &Request, date: &str, taken: &dyn Fn(&Path) -> bool) -> Outcome {
     opts.head_motion = r.head_motion;
     opts.quality = r.quality.clone().unwrap_or(opts.quality);
     opts.ffmpeg = r.ffmpeg.clone();
+    // (a 360 video: 3840x1920 unless asked, its head still, only the gates of the overlays)
+    if let Err(e) = opts.settle(r.size.is_some()) {
+        return Outcome::Failed(answer("failed", q, json!({"error": e})));
+    }
     let ending = match r.ending.unwrap_or(EndAsk::Land) {
         EndAsk::Land => Ending::Land,
         EndAsk::Missed => Ending::Missed,
@@ -392,9 +399,15 @@ pub fn plan(r: &Request, date: &str, taken: &dyn Fn(&Path) -> bool) -> Outcome {
         notes.push("The voice pack is not installed (fablegame --atc-install): the narration will be silent; the captions and subtitles carry the coach.".into());
     }
     let frames = job.video.max_seconds.map(|s| (s * job.video.fps as f64).round());
+    // (a 360 video draws six views a frame)
+    let k = if job.video.view == View::Sphere { 6.0 } else { 1.0 };
+    let (p0, p1) = (SOFTWARE_PACE.0 * k, SOFTWARE_PACE.1 * k);
+    if k > 1.0 {
+        notes.push(format!("A 360 video, {}x{}: six views from the pilot's seat each frame, about six times as long to make. The viewer looks round on YouTube, a phone or a headset; the coach is in the subtitles and the voice, and of the overlays only the gates are drawn (in the scene).", job.video.width, job.video.height));
+    }
     notes.push(match frames {
-        Some(n) => format!("{n:.0} frames. Every frame is drawn at full quality and waits for the scenery: with a GPU, minutes; with software rendering about {} to {} s a frame ({:.0} to {:.0} min).", SOFTWARE_PACE.0, SOFTWARE_PACE.1, n * SOFTWARE_PACE.0 / 60.0, n * SOFTWARE_PACE.1 / 60.0),
-        None => format!("Every frame is drawn at full quality and waits for the scenery: with a GPU this takes minutes; with software rendering about {} to {} s a frame, hours for a whole approach.", SOFTWARE_PACE.0, SOFTWARE_PACE.1),
+        Some(n) => format!("{n:.0} frames. Every frame is drawn at full quality and waits for the scenery: with a GPU, minutes; with software rendering about {p0:.1} to {p1:.1} s a frame ({:.0} to {:.0} min).", n * p0 / 60.0, n * p1 / 60.0),
+        None => format!("Every frame is drawn at full quality and waits for the scenery: with a GPU this takes minutes; with software rendering about {p0:.1} to {p1:.1} s a frame, hours for a whole approach."),
     });
     let ac = crate::aircraft::by_key(&job.aircraft);
     let mut fields = Map::new();
@@ -780,8 +793,28 @@ mod tests {
         assert_eq!(parse(&s(&["--make-approach-video", "KSFO", "--surprise", "--dry-run"])).unwrap(), Request { query: "KSFO".into(), ending: Some(EndAsk::Surprise(None)), dry_run: true, ..Request::default() });
         assert_eq!(parse(&s(&["--make-approach-video", "KSFO", "--from", "1150"])).unwrap().start, Some(StartAsk::Secs(1150.0)));
         // what it refuses.
-        for bad in [&["--make-approach-video"][..], &["--make-approach-video", "KSFO", "--aircraft", "starship"], &["--make-approach-video", "KSFO", "--weather", "fog"], &["--make-approach-video", "KSFO", "--video-size", "big"], &["--make-approach-video", "KSFO", "--minimums", "low"], &["--make-approach-video", "KSFO", "--warp", "4"], &["--dry-run"]] {
+        for bad in [&["--make-approach-video"][..], &["--make-approach-video", "KSFO", "--aircraft", "starship"], &["--make-approach-video", "KSFO", "--weather", "fog"], &["--make-approach-video", "KSFO", "--video-size", "big"], &["--make-approach-video", "KSFO", "--minimums", "low"], &["--make-approach-video", "KSFO", "--warp", "4"], &["--dry-run"], &["--make-approach-video", "KSFO", "--video-view", "360", "--video-size", "1080p"]] {
             assert!(parse(&s(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    /// A 360 video from the one-shot command: 3840x1920 unless asked, only the gates
+    /// of the overlays, said back, and handed on to the video run as asked.
+    #[test]
+    fn a_360_video() {
+        let r = parse(&s(&["--make-approach-video", "KSFO 28R", "--video-view", "360", "--video-max-seconds", "2", "--video-head-motion"])).unwrap();
+        assert_eq!(r.view, Some(View::Sphere));
+        let Outcome::Ready(p) = plan(&r, "2026-12-13", &|_| false) else { panic!() };
+        let v = &p.job.video;
+        assert_eq!((v.view, v.width, v.height, v.head_motion), (View::Sphere, 3840, 1920, false));
+        assert_eq!(v.overlays, Overlays { gates: true, ..Overlays::clean() });
+        let notes = p.fields["notes"].as_array().unwrap();
+        assert!(notes.iter().any(|n| n.as_str().unwrap().starts_with("A 360 video, 3840x1920")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.as_str().unwrap().contains("13.2 to 21.0 s a frame")), "{notes:?}");
+        let parsed = crate::cli::parse_args_from(&p.job.args()).unwrap();
+        assert_eq!((parsed.video.unwrap().view, parsed.size), (View::Sphere, (1378, 1378)));
+        let r = parse(&s(&["--make-approach-video", "KSFO 28R", "--video-view", "360", "--video-size", "1920x960"])).unwrap();
+        let Outcome::Ready(p) = plan(&r, "2026-12-13", &|_| false) else { panic!() };
+        assert_eq!((p.job.video.width, p.job.video.height), (1920, 960));
     }
 }

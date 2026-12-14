@@ -928,6 +928,9 @@ impl Game {
         let mut fov = 60f32.to_radians();
         let (mut cam, mut dir, mut upv);
         let mut xr_base: Option<vr::XrViewBase> = None;
+        // a 360° video's view of the cube, from the pilot's eye (approachvideo.rs, video360.rs)
+        // (kept in a crash too: the six views must come from the one place)
+        let face_view = self.video_face().filter(|_| self.cam_mode == 1 && !in_menu);
         if !(self.cam_mode == 1 && !self.crashed && !in_menu) {
             self.head_live = false;
         }
@@ -967,7 +970,7 @@ impl Game {
             }
             self.menu_time_seen = (self.menu.hour, self.doy);
             self.cam_pos = cam;
-        } else if self.crashed && self.bomb_cam.is_none() {
+        } else if self.crashed && self.bomb_cam.is_none() && face_view.is_none() {
             let cr = self.crash.as_ref().unwrap();
             // After an impact up the side of a building, the wreck ends up in the street below.
             // While the fire burns up at the hole (6 s, see `Crash::set_lift`),
@@ -1076,6 +1079,15 @@ impl Game {
                 dir = r * DVec3::NEG_Z;
                 upv = r * DVec3::Y;
                 xr_base = Some(vr::XrViewBase { cockpit_rot: cockpit_rot.as_quat(), head_pos: xr_pos });
+            } else if let Some((face, face_fov)) = face_view {
+                // A 360° video: a camera bolted to the airframe at the pilot's eye,
+                // turned to one of the six views; no head movement, lean or shake
+                // (the viewer turns their own head). The eye adapts as it would
+                // looking ahead, the same for all six, so that they match.
+                self.head.update_adapt(self.spec, dt_real, glam::DQuat::IDENTITY, face_fov, 1.0, day);
+                fov = face_fov;
+                cam = self.plane.model_pos() + self.plane.rot * self.spec.eye.as_dvec3();
+                (dir, upv) = video360::view(self.plane.rot, face);
             } else {
                 // a head tracker turns and moves the head on top of the look (headtrack.rs).
                 let tr = headtrack::pose().unwrap_or_default();
@@ -1316,7 +1328,7 @@ impl Game {
         // frames back together. Everything else works from the centred `vp`.
         // (FSR 3.1/4.1 jitter whether or not the AA is on, through as many
         // phases as AMD asks for the upscale ratio: upscale.rs.)
-        let jitter = if self.r.xr_active() {
+        let jitter = if self.r.xr_active() || face_view.is_some() {
             Vec2::ZERO
         } else if self.r.up.active().temporal() {
             let [jx, jy] = fsr3::jitter_offset(self.frame, fsr3::jitter_phases(rw as u32, w as u32));
@@ -1629,7 +1641,8 @@ impl Game {
                 [local as f32, wd as f32, 1.0, 0.0]
             },
             harvest: harvest::EMPTY,
-            pit_adapt: [dir.x as f32, dir.y as f32, dir.z as f32, if self.cam_mode == 1 && !self.crashed && !in_menu { self.head.adapt } else { 0.0 }],
+            // (a 360° video's six views all adapt as if looking ahead, so that they match)
+            pit_adapt: { let gaze = if face_view.is_some() { self.plane.forward() } else { dir }; [gaze.x as f32, gaze.y as f32, gaze.z as f32, if self.cam_mode == 1 && !self.crashed && !in_menu { self.head.adapt } else { 0.0 }] },
             morning: [0.0; 4],
             mist_c: [0.0; 4],
             mist_e: [0.0; 4],
@@ -2089,6 +2102,15 @@ impl Game {
             g.vol_n = v4(vn, 0.0);
             psim.ve = v4(ve, cs);
             psim.vn = v4(vn, zmin - lift);
+        }
+        if face_view.is_some() {
+            // A 360° video's view (video360.rs): nothing taken from the last frame,
+            // which was another view (the clouds' history; the anti-aliasing is off
+            // for the run), no reflections found on screen (each view would find
+            // different ones either side of a seam), and no vignette (post.wgsl).
+            g.cam_delta[3] = 0.0;
+            g.misc[2] = 0.0;
+            g.vol_n[3] = 1.0;
         }
         // (a video's frame is kept once the scenery asked for above has come in)
         let grab = self.video.is_some() && self.video_grab();

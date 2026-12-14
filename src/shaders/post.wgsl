@@ -67,9 +67,9 @@ fn finish(scene: vec3f, in: FsIn) -> vec4f {
   // planet would otherwise wear a wide milky halo.)
   c = mix(c, bloom, mix(0.035, 0.06, smoothstep(1.0, 7.5, G.time.z * exp2(G.misc.y))) * mix(1.0, 0.3, globe_k()));
   c *= G.time.z;
-  // Gentle vignette.
+  // Gentle vignette (not on the views of a 360° video: it would darken the seams).
   let q = in.uv - 0.5;
-  if (G.detail.w > -0.5) { c *= 1.0 - dot(q, q) * 0.35; }
+  if (G.detail.w > -0.5 && G.vol_n.w < 0.5) { c *= 1.0 - dot(q, q) * 0.35; }
   c = agx(c * AGX_EXPOSURE);
   c += (ign(in.pos.xy + 17.0) - 0.5) / 255.0;
   return vec4f(c, still_alpha(uv));
