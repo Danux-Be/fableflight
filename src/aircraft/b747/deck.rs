@@ -2831,7 +2831,9 @@ mod tests {
     fn skin_paint_reuses_the_window_cut() {
         let src = include_str!("../../shaders/plane.wgsl");
         let start = src.find("fn skin747(").expect("skin747 in plane.wgsl");
-        let len = src[start..].find("\n}\n").expect("end of skin747");
+        // (The next function's start ends this one: a closing brace on its own
+        // line would not be found in a checkout with CRLF line endings.)
+        let len = src[start + 3..].find("\nfn ").expect("end of skin747") + 3;
         let body = &src[start..start + len];
         assert!(body.contains("wd: f32"), "skin747 takes the cut's distance");
         assert!(!body.contains("window747("), "skin747 evaluates window747 again");
