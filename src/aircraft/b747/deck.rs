@@ -2822,6 +2822,21 @@ mod tests {
         }
     }
 
+    /// The skin's paint finds the window frames by the distance its cut was
+    /// made with, not by working `window747` out again: with that second
+    /// evaluation in the pixel shader, its Metal build stopped discarding the
+    /// skin over the windshields, and from the flight deck they were a dark
+    /// sheet (b73037c; the cut's own logic was right, the rendering wasn't).
+    #[test]
+    fn skin_paint_reuses_the_window_cut() {
+        let src = include_str!("../../shaders/plane.wgsl");
+        let start = src.find("fn skin747(").expect("skin747 in plane.wgsl");
+        let len = src[start..].find("\n}\n").expect("end of skin747");
+        let body = &src[start..start + len];
+        assert!(body.contains("wd: f32"), "skin747 takes the cut's distance");
+        assert!(!body.contains("window747("), "skin747 evaluates window747 again");
+    }
+
     #[test]
     fn flight_deck_triangle_budget() {
         // The flight deck is drawn every frame: keep its size in check, and
