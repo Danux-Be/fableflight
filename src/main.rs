@@ -1,6 +1,8 @@
 // release builds are a windowed app: no console window of their own on windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![recursion_limit = "256"]
+#[allow(dead_code)] // (the globe and the reconstruction use it from the next commits on)
+mod accidents;
 mod aero;
 mod airframe;
 mod atc;
