@@ -1021,6 +1021,7 @@ fn icao_type(key: &str) -> &'static str {
         "f22" => "F22",
         "f4" => "F4",
         "sr71" => "SR71",
+        "x15" => "X15",
         _ => "",
     }
 }

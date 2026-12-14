@@ -628,6 +628,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.06,
     spoiler_cl: 0.45,
     chute: None,
+    canopy_q: None,
     // CONF 0, 1 (slats only), 1+F, 2, 3, FULL; the slats from CONF 1.
     flaps: &FLAP_DEG,
     vfe: &VFE,

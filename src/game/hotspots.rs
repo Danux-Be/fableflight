@@ -196,6 +196,9 @@ impl Game {
             "canopy" if self.spec.bay().is_some() => if p.canopy >= 0.98 { "OPEN" } else if p.canopy > 0.0 { "MOVING" } else { "CLOSED" }.into(),
             "fire_missile" if self.weapons.has_bombs() => format!("{} LEFT", self.weapons.bombs_left().iter().sum::<usize>()),
             "flaps_up" if self.spec.id == 11 => format!("{:.0} %", 100.0 * self.spec.flaps.get(p.flap_set as usize).copied().unwrap_or(0.0) / self.spec.flaps.last().copied().unwrap_or(1.0).max(1.0)),
+            "ignition" if self.spec.motor().is_some() => on_off(p.ignition).into(),
+            "starter" if self.spec.motor().is_some() => if p.burner > 0.05 { "RUNNING".into() } else if p.n1 >= 1.0 { "IDLE".into() } else if p.n1 > 0.0 { format!("PRIME {:.0} %", p.n1 * 100.0) } else { "OFF".into() },
+            "stage" if self.spec.motor().is_some() => if p.ventral_on() { "ON".into() } else { "JETTISONED".into() },
             "ignition" if self.spec.is_jet() => format!("{}{}", if p.ignition { "RUN" } else { "CUTOFF" }, if p.starter_on || p.cranking { " · START" } else { "" }),
             "ignition" => format!("{}{}", on_off(p.ignition), if p.starter_on || p.cranking { " · START" } else { "" }),
             "fuel_control_l" | "fuel_control_r" | "battery_l" | "battery_r" => {
@@ -375,6 +378,11 @@ impl Game {
             "speedbrake" if self.spec.chute.is_some() => t!("game.drag_chute"),
             "ignition" if self.spec.id == 11 => t!("game.condition_levers"),
             "canopy" if self.spec.id == 11 => t!("game.cargo_ramp_door"),
+            // (The X-15's engine panel and its ventral's jettison handle.)
+            "master" if self.spec.motor().is_some() => t!("game.engine_master"),
+            "ignition" if self.spec.motor().is_some() => t!("game.igniter_idle"),
+            "starter" if self.spec.motor().is_some() => t!("game.turbopump_idle"),
+            "stage" if self.spec.motor().is_some() => t!("game.ventral_jettison"),
             "ignition" if self.spec.id == 15 => t!("game.engine_masters"),
             "starter" if self.spec.id == 15 => t!("game.eng_start_selector"),
             "battery_l" if self.spec.id == 15 => t!("game.a380_bat1"),

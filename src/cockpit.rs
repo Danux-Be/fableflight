@@ -194,7 +194,7 @@ fn lookup(t: &[f32], d: DVec3) -> f32 {
 /// For each look direction from the seat, how much of it lands inside the cabin.
 fn table(spec: &'static Spec) -> &'static [f32] {
     // (one for each type, by its id: room for more than there are)
-    static T: [std::sync::OnceLock<Vec<f32>>; 16] = [const { std::sync::OnceLock::new() }; 16];
+    static T: [std::sync::OnceLock<Vec<f32>>; 32] = [const { std::sync::OnceLock::new() }; 32];
     T[spec.id as usize].get_or_init(|| {
         let mut t = vec![0.0f32; LW * LH];
         std::thread::scope(|s| {
