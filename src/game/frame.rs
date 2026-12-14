@@ -66,6 +66,10 @@ impl Game {
             // Frozen for a few wall-clock seconds so the city streams in first.
             dt_real = if self.rec_t0.elapsed().as_secs_f64() < 8.0 { 0.0 } else { 1.0 / REC_FPS };
         }
+        // a video of a trainer flight: fixed steps, held while the scenery comes in (approachvideo.rs)
+        if let Some(d) = self.video_dt(raw_dt) {
+            dt_real = d;
+        }
         self.last = now;
         self.real += dt_real;
         self.frame += 1;
@@ -222,6 +226,8 @@ impl Game {
             self.mission_step(dt);
             self.career_step(dt);
             self.coach_frame();
+            self.trainer_trail();
+            self.trainer_end_check();
             let (la, lo, _) = geo::pos_to_lla(self.plane.pos);
             self.ai.step(dt, (la.to_degrees(), lo.to_degrees()), &mut self.live);
             if !self.crashed {
@@ -377,11 +383,19 @@ impl Game {
             // faster than real time the autopilot flies as it does at 1x: once every 60th of a second of
             // sim time, its controls held between, so it is as steady at 16x as at 1x.
             const AP_DT: f64 = 1.0 / 60.0;
-            let (mut cs, mut ap_due) = (c, 0.0f64);
-            // (the approach trainer flies this way at any rate: a slow frame does not make it a slow pilot)
-            let stepped_ap = rate > 1.0 || self.trainer_flying();
+            // (the approach trainer flies this way at any rate: a slow frame does not make it a slow pilot.
+            // Its wait and held controls carry over from the last frame: starting each frame at zero
+            // stepped it once too often a frame, 1.5 times too fast at 30 frames a second.)
+            let trainer_ap = self.trainer_flying();
+            let (mut cs, mut ap_due) = if trainer_ap { self.trainer_held(c) } else { (c, 0.0f64) };
+            let stepped_ap = rate > 1.0 || trainer_ap;
+            // (the pilot flying a trainer flight: it follows along, the same way)
+            let following = self.trainer_following();
             while self.acc >= h && steps < max_substeps {
                 self.acc -= h;
+                if following {
+                    self.approach_follow(h);
+                }
                 let mut imp = if stepped_ap {
                     ap_due -= h;
                     if ap_due <= 0.0 {
@@ -658,6 +672,9 @@ impl Game {
                     self.acc = 0.0;
                     break;
                 }
+            }
+            if trainer_ap {
+                self.trainer_hold(cs, ap_due);
             }
         }
         crate::gputime::cpu("sim.flight_physics+weapons");
@@ -2070,6 +2087,8 @@ impl Game {
             psim.ve = v4(ve, cs);
             psim.vn = v4(vn, zmin - lift);
         }
+        // (a video's frame is kept once the scenery asked for above has come in)
+        let grab = self.video.is_some() && self.video_grab();
         let pf = self.world.photo_frame(cam);
         let photo = self.world.photo_draws(cam);
         g.photo_vp = pf.mask_vp.to_cols_array_2d();
@@ -2205,8 +2224,11 @@ impl Game {
         let rain_drops = if in_menu || (self.cam_rain < 0.002 && self.cam_blow < 0.01) { 0 } else { render::RAIN_DROPS };
         crate::gputime::cpu("shore+fields+misc");
         let nuke_u = if in_menu { nuke::NukeUniform::default() } else { self.nukes.uniform(cam) };
-        self.r.render(Frame { rain_drops, bolts, contrails: &self.contrail_draw, smoke: &self.smoke_draw, nuke: nuke_u, wake: if in_menu { None } else { self.boats.wake.frame() }, g, tiles, tess, details, photo, skins, skin_slots, fields, lights: air_lights, objs, insts, scenery, people, wires, fall, near, casc_vp, casc_skip, shore: sf.step, shore_c, shore_tiles, psim, sim_steps: dt > 0.0, fluid, ocean: self.world.water_in_view().then(|| self.world.ocean.uniform()), egui: Some(ui), shot, cover, glow: glow_px, snow: snow_px, snow_tracks: snow_tr_uploads, xr_base, vr_orbs, vr_overlay, vr_globe, vr_vignette });
+        self.r.render(Frame { rain_drops, bolts, contrails: &self.contrail_draw, smoke: &self.smoke_draw, nuke: nuke_u, wake: if in_menu { None } else { self.boats.wake.frame() }, g, tiles, tess, details, photo, skins, skin_slots, fields, lights: air_lights, objs, insts, scenery, people, wires, fall, near, casc_vp, casc_skip, shore: sf.step, shore_c, shore_tiles, psim, sim_steps: dt > 0.0, fluid, ocean: self.world.water_in_view().then(|| self.world.ocean.uniform()), egui: Some(ui), shot, grab, cover, glow: glow_px, snow: snow_px, snow_tracks: snow_tr_uploads, xr_base, vr_orbs, vr_overlay, vr_globe, vr_vignette });
         self.finish_mcp_shots();
+        if self.video.is_some() {
+            self.video_after();
+        }
         if (had_shots && std::env::args().any(|a| a == "--shot") && self.record.is_none()) || rec_done {
             self.quit_why = "shots or recording done";
             self.quit = true;
