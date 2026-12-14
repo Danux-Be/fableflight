@@ -498,6 +498,33 @@ impl Game {
                 self.pad_home_focus(&resume);
             }
             ui.add_space(8.0);
+            // the approach trainer's briefing, while there is a trainer flight.
+            if self.trainer.is_some() {
+                let b = menu::big_button(ui, t!("coach.ui_briefing"), Hint::None, false, page == Page::Briefing);
+                if b.clicked() {
+                    self.pause_page = if page == Page::Briefing { Page::Game } else { Page::Briefing };
+                }
+                if page == Page::Briefing {
+                    self.pad_home_focus(&b);
+                }
+                // and its debrief: final once the flight has ended, else as it stands.
+                let d = menu::big_button(ui, t!("debrief.title"), Hint::None, false, page == Page::Debrief);
+                if d.clicked() {
+                    if page == Page::Debrief {
+                        self.pause_page = Page::Game;
+                    } else {
+                        if self.trainer.as_ref().is_some_and(|s| !s.ended) {
+                            self.trainer_debrief(false);
+                        }
+                        self.pause_page = Page::Debrief;
+                    }
+                }
+                if page == Page::Debrief {
+                    self.pad_home_focus(&d);
+                }
+            } else if matches!(page, Page::Briefing | Page::Debrief) {
+                self.pause_page = Page::Game;
+            }
             for (p, text) in [(Page::Settings, t!("game.settings")), (Page::Logbook, t!("log.logbook")), (Page::Flights, tr_en("Flights and replay")), (Page::Controls, t!("game.controls_reference")), (Page::Failures, t!("game.failures_2"))] {
                 let b = menu::big_button(ui, text, Hint::None, false, page == p);
                 if b.clicked() {
@@ -538,6 +565,43 @@ impl Game {
         });
 
         // The key list or the failures, beside the buttons.
+        // --trainer-overlays plate opens it here too.
+        if self.pause_page == Page::Briefing && self.trainer.is_some() && std::mem::take(&mut self.trainer_ui.open_plate) {
+            self.plate_open_chosen();
+        }
+        if self.pause_page == Page::Briefing && self.trainer.is_some() && self.trainer_ui.plate.open {
+            // the plate, in the briefing's place, until it is closed.
+            let x = margin + col_w + 48.0;
+            let w = (screen.width() - x - margin).clamp(300.0, 820.0);
+            let top = margin.max(64.0);
+            self.plate_panel(ctx, egui::Rect::from_min_size(egui::pos2(x, top), egui::vec2(w, screen.height() - 2.0 * top)));
+        } else if self.pause_page == Page::Briefing && self.trainer.is_some() {
+            let x = margin + col_w + 48.0;
+            let w = (screen.width() - x - margin).clamp(300.0, 820.0);
+            let h = screen.height() - 2.0 * margin.max(64.0);
+            egui::Area::new(egui::Id::unique("pause_page")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, margin.max(64.0))).show(ctx, |ui| {
+                menu::panel().inner_margin(24.0).show(ui, |ui| {
+                    ui.set_width(w - 48.0);
+                    ui.set_max_height(h - 48.0);
+                    if self.briefing_panel(ui) {
+                        *act = Some(PauseAct::Resume);
+                    }
+                });
+            });
+        }
+        if self.pause_page == Page::Debrief && self.trainer.is_some() {
+            let x = margin + col_w + 48.0;
+            let w = (screen.width() - x - margin).clamp(300.0, 820.0);
+            let top = (margin * 0.5).max(40.0);
+            let h = screen.height() - 2.0 * top;
+            egui::Area::new(egui::Id::unique("pause_page")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, top)).show(ctx, |ui| {
+                menu::panel().inner_margin(20.0).show(ui, |ui| {
+                    ui.set_width(w - 40.0);
+                    ui.set_max_height(h - 40.0);
+                    self.debrief_panel(ui);
+                });
+            });
+        }
         if matches!(self.pause_page, Page::Controls | Page::Failures | Page::Flights | Page::Logbook) {
             let x = margin + col_w + 48.0;
             let w = (screen.width() - x - margin).clamp(300.0, 820.0);

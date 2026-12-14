@@ -1015,6 +1015,7 @@ fn icao_type(key: &str) -> &'static str {
         "g650" => "GLF6",
         "a350" => "A359",
         "a320" => "A20N",
+        "a380" => "A388",
         "concorde" => "CONC",
         "fa18" => "F18S",
         "f22" => "F22",

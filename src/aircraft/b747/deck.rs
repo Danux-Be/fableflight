@@ -189,6 +189,25 @@ pub const STRINGS: &[&str] = &[
     "RUDDER BOOST", "PSI X 1000", "RUDDER TAB", "LBS X 1000", "RAMP/DOOR", "OPEN", "CLOSE",
     // The Raptor's cockpit and its displays (f22/pit.rs, pit18.wgsl `display22`).
     "JETT", "MARK", "COM1", "COM2", "STPT", "OTHR", "HUD", "CANOPY JETT", "AB", "TSD", "SMS", "ASD", "DSD", "FTIT", "THRUST", "CHAFF", "FLARE", "SFG", "KCAS", "ICAWS", "BULL",
+    // The B-2's engine start panel and weapons panel (b2/pit.rs).
+    "ENG 3", "ENG 4", "WEAPONS", "BAY DOORS",
+    // The A380's flight deck (a380/deck.rs) and its displays (deck380.wgsl).
+    "DSPL CTL", "OIT", "MFD", "TABLE", "BODY ACCU", "AUTO BRK", "BTV", "LO", "HI", "A-SKID", "UTC", "RST", "LOUD SPKR", "MASK", "MACH", "TRK", "FPA",
+    "SPD MACH", "HDG V/S", "METER", "TRUE", "AP2", "A/THR", "1000", "LS", "VV", "ND MODE", "CSTR", "VORD", "NDB", "WARN", "CAUT", "LAND", "<",
+    "PRIORITY", "FLX MCT", "TOGA", "MASTER 1", "MASTER 2", "MASTER 3", "MASTER 4", "1/2", "PRESS", "EL/AC", "EL/DC", "WHEEL", "F/CTL", "C/B",
+    "CRUISE", "DOOR", "STS", "ALL", "EMER CANC", "TO CONFIG", "ECAM", "VHF 1", "VHF 2", "VHF 3", "HF 1", "HF 2", "SQWK", "TEL", "RMP", "RUD TRIM",
+    "PARK BRK", "SURV", "COCKPIT DOOR", "UNLOCK", "PRINTER", "SD", "MAILBOX", "KCCU", "AGENT", "RAIN RPLNT", "EMER EXIT LT", "NAV LOGO",
+    "RWY TURN OFF", "LAND L", "LAND R", "CALLS", "MECH", "MID", "MASTER SW", "SIGNS", "INT LT", "OVHD INTEG LT", "ICE IND", "STBY COMPASS", "ANN LT",
+    "CREW SUPPLY", "PASSENGER", "MASK MAN ON", "ENG 1", "ENG 2", "ENG 3", "ENG 4", "MAN START 1", "MAN START 2", "MAN START 3", "MAN START 4",
+    "CARGO SMOKE", "BULK", "RCDR EVAC", "GND CTL", "AIR", "PACK 1", "HOT AIR 1", "APU BLEED", "HOT AIR 2", "PACK 2", "ENG 1 BLEED", "ENG 2 BLEED",
+    "X BLEED", "ENG 3 BLEED", "ENG 4 BLEED", "VENTILATION", "AVNCS", "CAB FANS", "EMER ELEC PWR", "EMER GEN", "GEN 1 LINE", "MAN ON", "BAT 1",
+    "ESS BAT", "APU BAT", "BAT 2", "EXT 1", "EXT 2", "EXT 3", "EXT 4", "GEN 1", "GEN 2", "APU GEN A", "APU GEN B", "GEN 3", "GEN 4", "ACTIVE",
+    "ENG MAN START", "FLT CTL", "PRIM 1", "PRIM 2", "PRIM 3", "SEC 1", "SEC 2", "SEC 3", "ELAC", "FEED 1", "FEED 2", "FEED 3", "FEED 4", "OUTR TK",
+    "MID TK", "INR TK", "TRIM TK", "X FEED 1", "X FEED 2", "X FEED 3", "X FEED 4", "ADIRS", "IR 1", "IR 3", "IR 2", "ADR 1", "ADR 3", "ADR 2",
+    "GREEN", "ENG 1A", "ENG 1B", "ENG 2A", "ENG 2B", "YELLOW", "ENG 3A", "ENG 3B", "ENG 4A", "ENG 4B", "LDG ELEV", "MAN V/S", "MAINT", "BLUE SERV",
+    "IGN START", "STEERING", "FLOOD LT", "CONSOLE", "PACK",
+    "1+F", "1 FD 2", "ALL ENG FAIL", "ALT*", "CONFIG", "DELTA P", "FOB", "FUEL LO LVL", "F-PLN", "G/S", "KG", "LDG LT", "L/G", "N3", "QNH", "SPEED BRK",
+    "UNLK", "----", "FD",
 ];
 
 /// Index of a string in `STRINGS` (panics if it is missing: a typo in the layout).
@@ -460,6 +479,13 @@ fn plate(m: &mut Mesh, f: &Face, u0: f32, v0: f32, u1: f32, v1: f32, seed: f32) 
 
 /// A Boeing rotary knob: cream skirt and grip with a pointer line, a scale round it.
 fn knob(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, seed: f32, scale: bool) {
+    knob_grip(m, f, u, v, r, seed);
+    if scale {
+        knob_scale(m, f, u, v, r, seed);
+    }
+}
+/// A knob's grip and pointer (a piece of its own where the knob turns).
+fn knob_grip(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, seed: f32) {
     let c = f.at(u, v);
     let n = f.n();
     m.lathe(&CREAM, c, n, &[[r * 1.25, 0.0], [r * 1.25, r * 0.25], [r * 1.05, r * 0.4], [r * 0.95, r * 0.45], [r * 0.95, r * 1.3], [r * 0.85, r * 1.4], [0.0, r * 1.42]], 14, false);
@@ -467,10 +493,11 @@ fn knob(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, seed: f32, scale: bool) 
     let a = (hash(seed) - 0.5) * 2.4;
     let rot = f.rot() * Quat::from_rotation_z(a);
     m.rbox(&BTN, c + n * (r * 1.42), Vec3::new(r * 0.12, r * 0.8, 0.0004), 0.0002, rot);
-    if scale {
-        let col = panel_col();
-        rect(m, &legend_mat(style::SCALE, (hash(seed + 3.0) * 9.0) as u32, col), c + n * 0.0004, f.ax, f.ay, r * 2.6, r * 2.6);
-    }
+}
+/// The scale printed round a knob.
+fn knob_scale(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, seed: f32) {
+    let col = panel_col();
+    rect(m, &legend_mat(style::SCALE, (hash(seed + 3.0) * 9.0) as u32, col), f.at(u, v) + f.n() * 0.0004, f.ax, f.ay, r * 2.6, r * 2.6);
 }
 /// Bat-handle toggle switch.
 fn toggle(m: &mut Mesh, f: &Face, u: f32, v: f32, up: bool) {
@@ -621,6 +648,7 @@ pub fn build(b: &mut Builder) {
 
     let mut m = Mesh::default();
     let mf = main_panel(&mut m);
+    panel_light_knobs(b, &mf);
     glareshield(&mut m, &mf, b);
     pedestal_fixed(&mut m, b);
     b.fixed("flight deck panels", G_ENGINE, m);
@@ -1306,6 +1334,19 @@ const DU: f32 = 0.11;
 const PFD_U: f32 = 0.55;
 const ND_U: f32 = 0.33;
 
+/// Each pilot's PANEL light knob, outboard under the clock (`main_panel`):
+/// turned clockwise from OFF (the simulator's panel lights are on or off).
+fn panel_light_knobs(b: &mut Builder, f: &Face) {
+    let gq = f.sub(0.0, 0.0, 0.0043);
+    for sx in [-1.0f32, 1.0] {
+        let (u, v, r) = (sx * 0.76 - 0.04, -0.092, 0.0055);
+        let mut k = Mesh::default();
+        knob_grip(&mut k, &gq, u, v, r, sx * 10.0 + 20.0);
+        let i = b.add("panel light knob", G_ENGINE, k, Anim::hinge(Drive::new(Input::PanelLights, -2.0)), gq.at(u, v), gq.n(), None);
+        b.pieces[i].hotspot = Some(Hotspot::click(gq.n() * (r * 1.2), 0.0085, "panel_lights"));
+    }
+}
+
 fn main_panel(m: &mut Mesh) -> Face {
     let f = main_face();
     // The panel itself: a wide band behind the displays, the centre running
@@ -1402,7 +1443,12 @@ fn main_panel(m: &mut Mesh) -> Face {
         pbutton(m, &gq, oo - 0.03, -0.024, 0.016, 0.011, style::BUTTON_LIT, sid("WARNING"));
         pbutton(m, &gq, oo + 0.03, -0.024, 0.016, 0.011, style::BUTTON, sid("CAUTION"));
         for k in 0..3 {
-            knob(m, &gq, oo + (k as f32 - 1.0) * 0.04, -0.092, 0.0055, s + 20.0 + k as f32, true);
+            // (the PANEL knob turns with the panel lights: `panel_light_knobs`)
+            if k == 0 {
+                knob_scale(m, &gq, oo - 0.04, -0.092, 0.0055, s + 20.0);
+            } else {
+                knob(m, &gq, oo + (k as f32 - 1.0) * 0.04, -0.092, 0.0055, s + 20.0 + k as f32, true);
+            }
             label(m, &gq, oo + (k as f32 - 1.0) * 0.04, -0.069, 0.016, 0.003, style::TEXT, [sid("PANEL"), sid("FLOOD"), sid("DSPL")][k]);
         }
         pbutton(m, &gq, oo, -0.155, 0.02, 0.012, style::BUTTON, sid("GND PROX"));
@@ -2726,10 +2772,10 @@ mod tests {
     #[test]
     fn plane_shader_validates() {
         use naga::back::msl;
-        let src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/plane.wgsl"), strings_wgsl(), include_str!("../../shaders/deck747.wgsl"), include_str!("../../shaders/pit18.wgsl"), include_str!("../../shaders/deck650.wgsl"), include_str!("../../shaders/deck350.wgsl"), include_str!("../../shaders/skin320.wgsl"));
+        let src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/plane.wgsl"), strings_wgsl(), include_str!("../../shaders/deck747.wgsl"), include_str!("../../shaders/pit18.wgsl"), include_str!("../../shaders/deck650.wgsl"), include_str!("../../shaders/deck350.wgsl"), include_str!("../../shaders/skin320.wgsl"), include_str!("../../shaders/deck380.wgsl"), include_str!("../../shaders/skin380.wgsl"));
         // the generic shader, and each kind's specialised one (render.rs `specialise`).
         let mut all = vec![("plane (generic)".to_string(), src.clone())];
-        all.extend((0..15).map(|k| (format!("plane #{k}"), crate::render::specialise(&src, k))));
+        all.extend((0..17).map(|k| (format!("plane #{k}"), crate::render::specialise(&src, k))));
         assert!(all[1].1.contains("const KIND: u32 = 0u;") && all[1].1.contains("const INSTR: u32 = 0u;"), "specialise found nothing to rewrite");
         for (label, src) in &all {
             let m = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{label}:\n{}", e.emit_to_string(src)));

@@ -400,7 +400,7 @@ const RCS: Rcs = Rcs {
 };
 
 pub static SPEC: Spec = Spec {
-    id: 14,
+    id: 16,
     name: "X-15",
     keys: &["x15", "x-15", "x15a", "x-15a"],
     blurb: "Rocket research aircraft, 15 t, dropped from a B-52 with its turbopump at idle: throttle up to light it, 50 to 100%, 85 s of propellant at full thrust. Then glide home: Backspace drops the ventral, flaps at 300 kt, the gear goes down once and stays. 200 kt touchdown on skids.",

@@ -137,6 +137,9 @@ pub const ACTIONS: &[Action] = &[
     act("carb_heat", KeyCode::F7),
     act("pitot_heat", KeyCode::F8),
     act("anti_ice", KeyCode::Home),
+    act("panel_lights", KeyCode::F10),
+    act("dome_light", KeyCode::End),
+    act("show_controls", KeyCode::Delete),
     act("ap", KeyCode::F5),
     act("ap_hdg", KeyCode::Digit7),
     act("ap_nav", KeyCode::Digit8),
@@ -164,6 +167,8 @@ pub const ACTIONS: &[Action] = &[
     act("clouds_less", KeyCode::KeyM),
     act("taa", KeyCode::F2),
     act("screenshot", KeyCode::F12),
+    act("trainer_guides", KeyCode::F9),
+    act("plate", KeyCode::Comma),
     Action { id: "pause_menu", key: KeyCode::Escape, keyboard: false },
     Action { id: "flight_panel", key: KeyCode::Tab, keyboard: false },
 ];
@@ -686,15 +691,15 @@ mod tests {
         let pitch_down = action("pitch_down").unwrap();
         let pitch_up = action("pitch_up").unwrap();
         assert_eq!(b.map_key(KeyCode::KeyW), Some(KeyCode::KeyW));
-        // Pitch down onto F9: F9 now pitches down, W does nothing.
-        b.set_key("pitch_down", KeyCode::F9);
-        assert_eq!(b.map_key(KeyCode::F9), Some(KeyCode::KeyW));
+        // Pitch down onto F13 (a key no action has): F13 now pitches down, W does nothing.
+        b.set_key("pitch_down", KeyCode::F13);
+        assert_eq!(b.map_key(KeyCode::F13), Some(KeyCode::KeyW));
         assert_eq!(b.map_key(KeyCode::KeyW), None);
         // Pitch down onto S takes it from pitch up, which is left without a key.
         b.set_key("pitch_down", KeyCode::KeyS);
         assert_eq!(b.map_key(KeyCode::KeyS), Some(KeyCode::KeyW));
         assert_eq!(b.key_of(pitch_up), None);
-        assert_eq!(b.map_key(KeyCode::F9), Some(KeyCode::F9));
+        assert_eq!(b.map_key(KeyCode::F13), Some(KeyCode::F13));
         // Back to the defaults.
         b.reset_key("pitch_down");
         b.reset_key("pitch_up");

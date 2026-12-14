@@ -6,10 +6,14 @@
 # Each is shot with --still (the aircraft held in the air, gear down, engines
 # stopped, cut out of its surroundings by its body-frame box, post.wgsl
 # `still_alpha`) at three times the picture's size, then cropped to the
-# aircraft and fitted to 680 x 392 (fit.py). Keys: c172 dr400 bonanza 747 g650 c130 a320 a350.
+# aircraft and fitted to 680 x 392 (fit.py). Keys: c172 dr400 bonanza 747 g650 c130 a320 a350 a380.
+# EXTRA adds flags to every shot (e.g. EXTRA="--graphics high"); the a380
+# key also renders the type's own picture, assets/aircraft/a380.png (the
+# house colours from higher and further ahead, as c130.png was shot).
 set -e
 cd "$(dirname "$0")/../../.."
 OUT=assets/aircraft/liveries
+DEST=$OUT
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 shoot() { # key, camera yaw,pitch,distance, then one picture name per scheme in order
@@ -18,9 +22,9 @@ shoot() { # key, camera yaw,pitch,distance, then one picture name per scheme in 
     for name in "$@"; do
         ./target/release/fablegame --headless --still --no-menu --offline --mute --aircraft "$key" --livery $i \
             --agl 1500 --speed 0 --clouds 0 --time 13 --no-taa --render-scale 1 --width 2040 --height 1176 \
-            --hold 60 --shot "$TMP/$name.png@8@$cam" > "$TMP/log" 2>&1
-        python3 "$OUT/fit.py" "$TMP/$name.png" "$OUT/$name.png"
-        echo "$OUT/$name.png"
+            --hold 60 $EXTRA --shot "$TMP/$name.png@8@$cam" > "$TMP/log" 2>&1
+        python3 "$OUT/fit.py" "$TMP/$name.png" "$DEST/$name.png"
+        echo "$DEST/$name.png"
         i=$((i + 1))
     done
 }
@@ -34,3 +38,9 @@ if [ -z "$ARGS" ] || want g650; then shoot g650 130,0.45,9 g650_private g650_ori
 if [ -z "$ARGS" ] || want c130; then shoot c130 130,0.45,9 c130_amc c130_euro1 c130_cargo c130_rescue; fi
 if [ -z "$ARGS" ] || want a320; then shoot a320 130,0.45,9 a320_house a320_orivante a320_kestralis a320_pikolo a320_tamarisso a320_nerevia; fi
 if [ -z "$ARGS" ] || want a350; then shoot a350 130,0.45,9 a350_orivante a350_borealis a350_caldera a350_pelagic a350_sunbird a350_glacier; fi
+if [ -z "$ARGS" ] || want a380; then
+    # (the High preset: the default on integrated graphics is Low, which leaves out the panel lines)
+    EXTRA="${EXTRA:---graphics high}"
+    shoot a380 130,0.45,9 a380_airbus a380_orivante a380_kestralis a380_plain
+    DEST=assets/aircraft shoot a380 145,0.6,9.5 a380
+fi

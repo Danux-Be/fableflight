@@ -21,6 +21,7 @@ mod helis;
 mod turbines;
 mod lighthouses;
 mod smoke;
+mod nuke;
 mod harvest;
 mod calendar;
 mod carlights;
@@ -54,6 +55,17 @@ mod fgmodel;
 mod flightplan;
 mod flightsave;
 mod navdata;
+mod approachplan;
+mod approachfly;
+mod approachcoach;
+mod approachpick;
+mod approachview;
+mod approachhand;
+mod approachdebrief;
+mod approachvideo;
+mod approachmake;
+mod plates;
+mod plateview;
 mod fluid;
 mod dynamic;
 mod gputime;
@@ -96,6 +108,8 @@ mod minimap;
 mod missions;
 mod vfrmap;
 mod padmap;
+#[cfg(target_os = "macos")]
+mod ds_bt;
 mod padui;
 mod pave;
 mod photonight;
@@ -589,6 +603,10 @@ struct Game {
     hot_keys: HashSet<KeyCode>,
     cockpit_controls: Vec<(aircraft::Hotspot, Option<usize>)>,
     pit_blocks: Vec<(usize, Vec3, Vec3)>,
+    /// which cockpit controls the eye can see (not behind the panel), for
+    /// `show_controls`, and the next to look at: checked a few a frame
+    /// (game/hotspots.rs `controls_overlay`)
+    controls_seen: std::cell::RefCell<(Vec<bool>, usize)>,
     vr_cockpit: vr_cockpit::VrCockpit,
     vr_hand_orbs: [Option<vr_cockpit::VrHandOrbInfo>; 2],
     vr_impact_shock: f32,
@@ -601,6 +619,12 @@ struct Game {
     cam_dist: f64,
     cam_mode: u8,
     view_before_tail: u8,
+    /// The bomb camera (the C cycle's stop after the cockpit while a bomb
+    /// falls, game/combat.rs): following the
+    /// newest bomb down, then watching its burst from afar.
+    bomb_cam: Option<BombCam>,
+    /// the bombs' open parachute, uploaded the first time one is drawn
+    chute_mesh: Option<usize>,
     cam_pos: DVec3,
     cam_dir: DVec3,
     cam_look: DVec3,
@@ -669,6 +693,9 @@ struct Game {
     hud_cockpit: bool,
     /// the flight path marker on the hud (off by default)
     path_marker: bool,
+    /// a marker on every clickable cockpit control, in the cockpit view
+    /// (`show_controls`, Delete; game/hotspots.rs `controls_overlay`)
+    show_controls: bool,
     /// saved full screen choice.
     fullscreen: bool,
     /// flight plan state.
@@ -712,6 +739,9 @@ struct Game {
     crash_at: Option<f64>,
     boost_at: Option<f64>,
     stage_at: Option<f64>,
+    drop_at: Option<f64>,
+    bomb_cam_at: Option<f64>,
+    nuke_at: Vec<(f64, f64, f64)>,
     engines: Option<usize>,
     hold: f64,
     gilrs: Option<gilrs::Gilrs>,
@@ -786,6 +816,13 @@ struct Game {
     challenge_records: challenge::Records,
     pending_challenge: Option<usize>,
     pending_mission: Option<&'static missions::Mission>,
+    /// the approach trainer's flight (approachfly.rs), and one to start when the world is up (--fly-approach)
+    trainer: Option<approachfly::Session>,
+    pending_trainer: Option<approachfly::Setup>,
+    /// the trainer's start screen, remembered choices, plate panel and profile strip (approachpick.rs)
+    trainer_ui: approachpick::TrainerUi,
+    /// the video being made of a trainer flight, in the run that makes it (--approach-video, approachvideo.rs)
+    video: Option<approachvideo::Recorder>,
     pause_at: Option<(menu::Page, Option<settings_ui::Section>, f64)>,
     /// when to open the flight menu, for scripted screenshots.
     radial_at: Option<f64>,
@@ -866,6 +903,8 @@ struct Game {
     flash: Vec<(String, f64)>,
     /// a weapon's fireball for the renderer's light: position, power, when
     weapon_flash: Option<(DVec3, f32, f64)>,
+    /// active atmospheric nuclear detonations (nuke.rs)
+    nukes: nuke::Nukes,
     /// aircraft shot down and still falling: they burn on the way down and
     /// blow up again where they hit the ground
     kills: Vec<Kill>,
@@ -1268,7 +1307,19 @@ fn main() -> anyhow::Result<()> {
     // Downloaded JSBSim aircraft join the list before `--aircraft` is read.
     hangar::load_installed();
     custom::load_all();
-    let args = parse_args();
+    // A training video from a city's name, with no window (approachmake.rs), and out.
+    if argv.iter().any(|a| a == "--make-approach-video") {
+        std::process::exit(approachmake::main(&argv[1..]));
+    }
+    let mut args = parse_args();
+    // A video from words (--approach-video with --pick-approach): the approach found first.
+    if args.video_pick {
+        if let Err(e) = approachvideo::resolve_pick(&mut args) {
+            println!("{}", serde_json::to_string(&approachvideo::Summary { error: Some(e.clone()), ..Default::default() }).unwrap_or_default());
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    }
     if args.find_storms {
         let cache = dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("fablegame");
         match livewx::find_storms(&fetch::Fetcher::new(cache, false)) {
@@ -1378,6 +1429,23 @@ fn open_gamepads() -> Option<gilrs::Gilrs> {
         log::info!("gamepad: {} mapping {:?}", p.os_name(), p.mapping_source());
     }
     Some(g)
+}
+
+/// The bomb camera (game/combat.rs `bomb_camera`): the view it was switched
+/// on from, and what it is watching.
+struct BombCam {
+    /// `cam_mode` and the rear seat to go back to
+    back: (u8, bool),
+    /// the way it looks down the bomb's path, eased (unit)
+    dir: DVec3,
+    /// the bomb's last way over the ground (unit), and where it last was
+    heading: DVec3,
+    last: DVec3,
+    /// when (real time) the bomb went
+    gone: Option<f64>,
+    /// where it watches the burst from, once chosen, and the point it looks at
+    vantage: Option<DVec3>,
+    look: Option<DVec3>,
 }
 
 /// An aircraft shot down, on its way to the ground.

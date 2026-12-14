@@ -74,7 +74,7 @@ impl ApplicationHandler for App {
                 g.end_flight(false);
                 crashlog::exit("window closed");
                 g.keep_settings(true);
-                if !std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench") { g.src.google.save(); }
+                if !std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench" || a == "--approach-video") { g.src.google.save(); }
                 // Dropped here, while the event loop (and with it the Wayland
                 // connection) is still alive: egui's clipboard thread tears
                 // down its Wayland objects on drop, and if the game outlived
@@ -195,7 +195,9 @@ impl ApplicationHandler for App {
                     let centre = (size.width as f64 * 0.5, size.height as f64 * 0.5);
                     g.cursor = Some(centre);
                     g.last_cursor = Some(centre);
-                    let _ = g.window.set_cursor_position(PhysicalPosition::new(centre.0, centre.1));
+                    if !cfg!(target_os = "macos") {
+                        let _ = g.window.set_cursor_position(PhysicalPosition::new(centre.0, centre.1));
+                    }
                 } else if g.mode == Mode::Menu {
                     if let (Some(_), Some((x, y))) = (g.menu.press, g.last_cursor) {
                         let h = g.window.inner_size().height.max(1) as f64;
@@ -280,12 +282,13 @@ impl App {
             crashlog::exit(g.quit_why);
             g.end_flight(false);
             g.keep_settings(true);
-            if !std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench") { g.src.google.save(); }
+            if !std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench" || a == "--approach-video") { g.src.google.save(); }
             // Worker threads may be mid-download, so the process just
             // exits; but the GPU device is torn down first: exiting
             // under the driver's shader compiler threads can crash it.
             self.game = None;
-            std::process::exit(0);
+            // (a video run says how it went: approachvideo.rs)
+            std::process::exit(approachvideo::exit_code());
         }
     }
 }

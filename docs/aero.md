@@ -106,7 +106,7 @@ load factor that holds the climb or descent it wants.
 
 ### An Airbus normal law
 
-A type with a `Spec::law` (the A320, `a320::LAW`, and the A350, `a350::LAW`) has the Airbus normal law
+A type with a `Spec::law` (the A320, `a320::LAW`, the A350, `a350::LAW`, and the A380, `a380::flight::LAW`) has the Airbus normal law
 as the command the inversion flies (`Plane::airbus_law`), in place of the
 plain g and roll-rate laws: let go, it holds the flight path and the bank (up
 to 33°); the stick asks for load and roll rate on top; and the protections
@@ -144,7 +144,7 @@ auto-trim does. With it off, trimming is the pilot's job.
 
 ## Checking every aircraft
 
-Every built-in aircraft but the Starship (twelve) flies on a rig. The tests that hold them to it:
+Every built-in aircraft but the Starship (fourteen) flies on a rig. The tests that hold them to it:
 
 - `every_aircraft_is_statically_stable_and_damped` (modes.rs): at a cruise
   point each has a lift slope, pitch and weathercock stability (a fly-by-wire
@@ -177,4 +177,29 @@ Every built-in aircraft but the Starship (twelve) flies on a rig. The tests that
   are slotted (adaptive dropped hinge flaps) where the strips model a plain
   flap, so its rig's flap travel is an effective 43° for the real 35°, and
   its CONF 1+F stalls some 5 kt faster than estimated (142 kt at MTOW
-  against 137).
+  against 137). The A380's Fowler flaps are likewise an effective 57° of
+  plain flap on 30% of the chord (the real 32° on about 20%).
+- Trailing-edge devices on a deep inboard wing: a flap's lift acts where a
+  plain flap's would (`flap_cm`: between a quarter and half the chord behind
+  the quarter chord), and a spoiler takes 75% of its strip's lift off at the
+  quarter chord. A real Fowler flap's lift acts about the middle of its
+  extended chord, and a spoiler hinged at the rear spar spoils mostly the
+  lift behind it. On most wings the difference is small; on the A380's,
+  16-18 m of chord inboard against a 12.3 m MAC, it is metres: its flaps'
+  lift lands at 32% MAC, ahead of its CG (the A350, A320 and 747 rigs':
+  40-48% MAC, behind theirs), and the lift its ground spoilers dump at 3.3 m
+  ahead of the CG (the A350's too). So, with this rig and the take-off trim
+  `spawn_ground` sets, the A380's nose wheel goes light 25-40 kt before VR
+  and it rotates itself, and braking from main-gear touch-down its nose
+  wheel meets the runway at about 1 m/s per degree of pitch at touch-down,
+  breaking the nose leg from 4-6° at 448 t (the A350 does the same at the
+  same pitch). Neither can be fixed in the A380's data; the shared changes
+  it needs (a rig field for where a slotted flap's lift acts; the spoiled
+  lift taken off behind the quarter chord; perhaps a take-off trim set for
+  the take-off flaps) are set out in `a380::flight`, and the ignored tests
+  `an_a380_stays_on_its_nose_wheel_until_rotated` and
+  `an_a380_lands_braking_from_touchdown` hold the targets.
+- Ground effect raises the wing's lift and, with it, the downwash at the
+  tail, where the ground really reduces the downwash: near the ground the
+  strips pitch the aircraft up a little (Cm +0.02-0.03 on the A350's and
+  A380's take-off roll) where a real one pitches down.
