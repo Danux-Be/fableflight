@@ -935,7 +935,7 @@ impl Game {
             self.head_live = false;
         }
         if in_menu {
-            (cam, dir, upv) = if self.menu.screen == menu::Screen::Fly {
+            (cam, dir, upv) = if self.menu.screen.globe() {
                 self.menu.update(dt_real);
                 self.menu.camera()
             } else {

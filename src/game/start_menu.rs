@@ -11,6 +11,7 @@ impl Game {
         let mut jump: Option<(f64, f64, &'static str)> = None;
         let mut airport: Option<u32> = None;
         let mut vr_raw_labels = Vec::new();
+        let mut case_act = None;
         let vr_globe_mode = self.r.xr_active();
         let alt = self.menu.alt;
         self.src.google.update_attribution(self.menu.lat, self.menu.lon, alt);
@@ -70,7 +71,7 @@ impl Game {
                     self.vr_ui_finish(ctx);
                     return;
                 }
-                menu::Screen::Fly => {}
+                menu::Screen::Fly | menu::Screen::Accidents => {}
             }
             use egui::{Align2, Color32, RichText};
             let ppp = ctx.pixels_per_point();
@@ -90,6 +91,8 @@ impl Game {
                 (x > -50.0 && y > -50.0 && x < w + 50.0 && y < h + 50.0).then(|| egui::pos2(x / ppp, y / ppp))
             };
             let painter = ctx.layer_painter(egui::LayerId::background());
+            // The accident globe (cases.rs) has its pins in place of the airports and the start spot.
+            let accidents = self.menu.screen == menu::Screen::Accidents;
             let near_side_pos = |lat: f64, lon: f64| -> Option<(Vec3, Vec3, Vec3, f32)> {
                 let p = geo::lla_to_pos(lat.to_radians(), lon.to_radians(), 0.0);
                 if p.normalize().dot((cam - p).normalize()) < 0.05 {
@@ -138,7 +141,7 @@ impl Game {
             }
             // Airports, once zoomed in far enough to tell them apart. Each one can be clicked.
             self.menu.markers.clear();
-            if alt < 450_000.0 {
+            if alt < 450_000.0 && !accidents {
                 let db = airports::Db::get();
                 let mut n = 0;
                 for (i, _) in db.near(self.menu.lat, self.menu.lon, (alt * 1.6).min(600_000.0)) {
@@ -261,7 +264,7 @@ impl Game {
                 }
             }
             // flight plan route: legs coloured by procedure, chart symbols, labels that do not overlap.
-            if !self.plan.is_empty() {
+            if !self.plan.is_empty() && !accidents {
                 let shade = egui::Stroke::new(4.5, Color32::from_black_alpha(120));
                 let legs = self.plan.legs(self.menu.pick);
                 let first = usize::from(self.menu.pick.is_none());
@@ -308,7 +311,7 @@ impl Game {
                     }
                 }
             }
-            if let Some((lat, lon)) = self.menu.pick {
+            if let Some((lat, lon)) = self.menu.pick.filter(|_| !accidents) {
                 if let Some(p) = project(lat, lon) {
                     if !vr_globe_mode {
                         let accent = menu::ACCENT;
@@ -340,6 +343,13 @@ impl Game {
                 }
             }
             use menu::{ACCENT, DIM, TEXT};
+            if accidents {
+                case_act = self.accidents_ui(ctx, &painter, vp, cam, w, h);
+                self.credits(ctx, Credits::Label);
+                padui::focus_ring(ctx, ACCENT);
+                self.vr_ui_finish(ctx);
+                return;
+            }
             const W: f32 = 340.0;
             const M: f32 = 22.0;
             let screen = ctx.content_rect();
@@ -633,6 +643,9 @@ impl Game {
         });
         self.egui_state.handle_platform_output(&self.window, out.platform_output);
         if self.mouse_captured { self.window.set_cursor_visible(false); }
+        if let Some(a) = case_act {
+            self.case_act(a);
+        }
         if let Some((lat, lon, name)) = jump {
             self.menu.look_at(lat, lon, 30_000.0);
             self.menu.pick = Some((lat, lon));

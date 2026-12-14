@@ -275,6 +275,7 @@ impl Game {
             Screen::Fly => self.menu.screen = Screen::Main,
             Screen::Settings => self.menu.screen = self.menu.set_back,
             Screen::Logbook | Screen::Career | Screen::Activities => self.menu.screen = Screen::Main,
+            Screen::Accidents => self.case_act(cases::Act::Back),
         }
         self.pad_home = true;
         self.egui_ctx.memory_mut(|m| {

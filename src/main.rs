@@ -1,7 +1,7 @@
 // release builds are a windowed app: no console window of their own on windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![recursion_limit = "256"]
-#[allow(dead_code)] // (the globe and the reconstruction use it from the next commits on)
+#[allow(dead_code)] // (the reconstruction uses the rest of it from the next commit on)
 mod accidents;
 mod aero;
 mod airframe;
@@ -37,6 +37,7 @@ mod cockpit;
 mod copilot;
 mod career;
 mod career_ui;
+mod cases;
 mod activities;
 mod pilot;
 mod widgets;
@@ -209,6 +210,8 @@ enum PauseAct {
     /// start at an airport: which, on final approach (else on the runway)
     Airport(u32, bool),
     Globe,
+    /// back to the globe, showing the real accidents (cases.rs)
+    Accidents,
     Quit,
     /// fly a landing challenge (challenge::ALL)
     Challenge(usize),
@@ -724,6 +727,8 @@ struct Game {
     toasts: Vec<(pilot::Toast, f64)>,
     pilot_tab: usize,
     activity_tab: usize,
+    /// the accident globe (cases.rs): its filters, the open card
+    cases: cases::Cases,
     /// arcade mode (settings.rs): the fun features on
     arcade: bool,
     /// a building crashed into always comes down whole (settings.rs)

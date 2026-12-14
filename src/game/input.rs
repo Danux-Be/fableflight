@@ -286,7 +286,7 @@ impl Game {
         let flying = self.mode == Mode::Fly && !self.pause_open;
         // The globe itself is only on the start screen's Fly page; the main
         // menu, aircraft and settings pages cover it.
-        let globe = nav == Nav::Globe && self.menu.screen == menu::Screen::Fly;
+        let globe = nav == Nav::Globe && self.menu.screen.globe();
         // The flying axes, wherever Settings › Controls › Gamepad has put them.
         let map = &self.binds.pad;
         let stick = |s: padmap::Stick| match s {
@@ -689,6 +689,7 @@ impl Game {
             (Nav::Globe, Button::East) => self.menu_back(),
             (Nav::Globe, Button::Start) if self.menu.screen == menu::Screen::Fly => self.begin(),
             (Nav::Globe, Button::West) if self.menu.screen == menu::Screen::Fly => self.pad_pick_centre(),
+            (Nav::Globe, Button::West) if self.menu.screen == menu::Screen::Accidents => self.accidents_pick_centre(),
             (Nav::Globe, Button::LeftTrigger | Button::RightTrigger | Button::LeftTrigger2 | Button::RightTrigger2) if self.menu.screen == menu::Screen::Settings => {
                 self.settings_sec = self.settings_sec.cycle(matches!(b, Button::RightTrigger | Button::RightTrigger2));
                 self.pad_home = true;
@@ -765,12 +766,12 @@ impl Game {
             }
             // the world only takes it where nothing of the ui is: a cockpit control, or the globe.
             let over = self.egui_ctx.is_pointer_over_egui();
-            let ui = over || if self.mode == Mode::Fly { self.hotspot_under_mouse().is_none() } else { self.menu.screen != menu::Screen::Fly };
+            let ui = over || if self.mode == Mode::Fly { self.hotspot_under_mouse().is_none() } else { !self.menu.screen.globe() };
             if ui {
                 self.pad_events.push(button(true));
             } else if self.mode == Mode::Fly && self.hotspot_under_mouse().is_some() {
                 self.hot_click(true);
-            } else if self.mode == Mode::Menu && self.menu.screen == menu::Screen::Fly {
+            } else if self.mode == Mode::Menu && self.menu.screen.globe() {
                 self.menu.press = Some((x, y));
                 self.menu.dragged = 0.0;
             }
@@ -791,6 +792,11 @@ impl Game {
     pub(crate) fn globe_release(&mut self) {
         let Some((x, y)) = self.menu.press.take() else { return };
         if self.menu.dragged >= 6.0 {
+            return;
+        }
+        // On the accident globe a click opens a pin's card, or zooms into a bubble.
+        if self.menu.screen == menu::Screen::Accidents {
+            self.accidents_click(x, y);
             return;
         }
         let size = self.window.inner_size();

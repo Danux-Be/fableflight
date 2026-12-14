@@ -667,6 +667,7 @@ impl Game {
                 self.start_airport(i, None, appr, true);
             }
             Some(PauseAct::Globe) => self.to_globe(),
+            Some(PauseAct::Accidents) => self.accidents_from_flight(),
             Some(PauseAct::Quit) => {
                 self.quit_why = "quit from the pause menu";
                 self.quit = true;
