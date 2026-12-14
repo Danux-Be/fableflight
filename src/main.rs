@@ -64,6 +64,7 @@ mod approachhand;
 mod approachdebrief;
 mod approachvideo;
 mod approachmake;
+mod video360;
 mod plates;
 mod plateview;
 mod fluid;
@@ -1310,6 +1311,25 @@ fn main() -> anyhow::Result<()> {
     // A training video from a city's name, with no window (approachmake.rs), and out.
     if argv.iter().any(|a| a == "--make-approach-video") {
         std::process::exit(approachmake::main(&argv[1..]));
+    }
+    // An MP4 tagged as a 360 video (video360.rs): the frames a 360 run kept without ffmpeg, once joined.
+    if let Some(i) = argv.iter().position(|a| a == "--tag-360") {
+        let Some(p) = argv.get(i + 1).map(PathBuf::from) else {
+            eprintln!("--tag-360 needs an MP4 file");
+            std::process::exit(2);
+        };
+        match video360::tag(&p).and_then(|_| video360::read(&p)) {
+            Ok(s) if s.is_equirect() => println!("{}: tagged as a mono equirectangular 360 video (Spherical Video V1 and V2)", p.display()),
+            Ok(s) => {
+                eprintln!("{}: the tag did not read back as written: {s:?}", p.display());
+                std::process::exit(1);
+            }
+            Err(e) => {
+                eprintln!("{}: {e}", p.display());
+                std::process::exit(1);
+            }
+        }
+        std::process::exit(0);
     }
     let mut args = parse_args();
     // A video from words (--approach-video with --pick-approach): the approach found first.
