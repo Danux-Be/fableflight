@@ -2886,6 +2886,18 @@ pub(crate) mod tests {
         check_landing(&r);
     }
 
+    /// A published ILS at an airport too small for the game to give it one of its own
+    /// (Ocala): the runway's localizer and glide slope all the same, where they lie along the plate's.
+    #[test]
+    fn kocf_ils_36_c172_takes_the_glide_slope() {
+        let r = fly(Case { apt: "KOCF", app: "I36", trans: Some("CUSAB"), key: "c172", ending: Ending::Land, minimums: None, wind: None }, 3600.0);
+        show(&r);
+        check_approach(&r, 0.15, 0.6);
+        check_glideslope_capture(&r);
+        check_glidepath(&r, 120.0);
+        check_landing(&r);
+    }
+
     #[test]
     fn ksfo_ils_28r_747_lands() {
         let r = fly(Case { apt: "KSFO", app: "I28R", trans: Some("ARCHI"), key: "b747", ending: Ending::Land, minimums: None, wind: Some((250.0, 12.0)) }, 3600.0);

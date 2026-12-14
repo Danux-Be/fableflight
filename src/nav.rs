@@ -142,17 +142,34 @@ fn ils_near(lat: f64, lon: f64, radius: f64) -> Vec<(Station, f64)> {
             let (Some(p0), Some(p1)) = (r.pos[0], r.pos[1]) else { continue };
             for e in 0..2 {
                 let (thr, far) = if e == 0 { (p0, p1) } else { (p1, p0) };
-                // (airports.rs keeps elevations in metres)
-                let elev = a.elev as f64;
-                let t = geo::lla_to_pos(thr.0.to_radians(), thr.1.to_radians(), elev);
-                let f = geo::lla_to_pos(far.0.to_radians(), far.1.to_radians(), elev);
-                let st = Station { kind: Kind::Ils, ident: r.ident[e].clone(), name: a.ident.clone(), freq_khz: 0, lat: far.0, lon: far.1, elev, dme: true, course: bearing(t, f), thr, aim: crate::traffic::aim_dist(r.len) as f64 };
+                let st = ils_station(&a.ident, a.elev as f64, &r.ident[e], r.len, thr, far);
                 out.push((st, dist_m((lat, lon), thr)));
             }
         }
     }
     out.retain(|s| s.1 < radius);
     out
+}
+
+/// The ILS down a runway from the threshold `thr` to its far end `far` (degrees; `elev` in metres).
+fn ils_station(apt: &str, elev: f64, ident: &str, len: f32, thr: (f64, f64), far: (f64, f64)) -> Station {
+    let t = geo::lla_to_pos(thr.0.to_radians(), thr.1.to_radians(), elev);
+    let f = geo::lla_to_pos(far.0.to_radians(), far.1.to_radians(), elev);
+    Station { kind: Kind::Ils, ident: ident.to_string(), name: apt.to_string(), freq_khz: 0, lat: far.0, lon: far.1, elev, dme: true, course: bearing(t, f), thr, aim: crate::traffic::aim_dist(len) as f64 }
+}
+
+/// The ILS of one runway end, whatever the airport's size: for a runway with a
+/// published ILS at an airport too small to be given one by `near` (Ocala's 36).
+pub fn ils_at(apt: &str, runway: &str) -> Option<Station> {
+    let db = airports::Db::get();
+    let a = &db.apts[db.find(apt)? as usize];
+    let want = airports::norm_ident(runway);
+    a.rwys.iter().find_map(|r| {
+        let (p0, p1) = (r.pos[0]?, r.pos[1]?);
+        let e = (0..2).find(|&e| airports::norm_ident(&r.ident[e]) == want)?;
+        let (thr, far) = if e == 0 { (p0, p1) } else { (p1, p0) };
+        Some(ils_station(&a.ident, a.elev as f64, &r.ident[e], r.len, thr, far))
+    })
 }
 
 /// What a NAV receiver shows.
