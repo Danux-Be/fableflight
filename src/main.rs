@@ -832,6 +832,9 @@ struct Game {
     settings_find: String,
     /// mouse-look speed (1 = default)
     look_sens: f64,
+    /// keyboard flying: a held key's deflection builds up below 1 (settings.rs), and how far each of pitch, roll and yaw has got
+    key_sens: f64,
+    key_ramp: [f64; 3],
     /// Virtual Reality subsystem (OpenXR headset state and comfort settings).
     pub vr: vr::VrSystem,
     /// Settings › Camera: looking around turns the other way in the cockpit, outside (horizontal / vertical).
