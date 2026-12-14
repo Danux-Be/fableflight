@@ -1106,6 +1106,12 @@ impl Callout {
         self.why.iter().map(Msg::text).collect()
     }
 
+    /// The callout alone as said, in English, without its reasons.
+    pub fn spoken_brief(&self) -> String {
+        let s = self.msg.spoken().trim().to_string();
+        if s.ends_with(['.', '!', '?']) { s } else { format!("{s}.") }
+    }
+
     /// All of it as said, in English.
     pub fn spoken(&self) -> String {
         std::iter::once(&self.msg).chain(&self.why).map(Msg::spoken).map(|s| {

@@ -45,7 +45,7 @@ pub const DEFAULT_AIRCRAFT: &str = "c172";
 pub const NOTICE: &str = "For familiarisation only: not for navigation, and no substitute for current charts or instruction. The procedure comes from the FAA's coded instrument procedures (CIFP), which the FAA marks not for navigation; procedures change every 28 days.";
 
 /// The command's options, for `--help` and the errors.
-pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none] [--missed | --surprise [SEED] | --ending land|missed|surprise|maybe] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts] [--video-quality best|high|compact] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
+pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none] [--missed | --surprise [SEED] | --ending land|missed|surprise|maybe] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts] [--video-quality best|high|compact] [--video-narration brief|full] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
 
 /// The software renderer's pace measured here (llvmpipe under xvfb, 640x360 to 1280x720), s a frame.
 pub const SOFTWARE_PACE: (f64, f64) = (2.2, 3.5);
@@ -89,6 +89,7 @@ pub struct Request {
     pub overlays: Option<Overlays>,
     pub view: Option<View>,
     pub picture: Option<crate::approachvideo::Picture>,
+    pub talk: Option<crate::approachvideo::Talk>,
     pub max_seconds: Option<f64>,
     pub tile_timeout_s: Option<f64>,
     pub head_motion: bool,
@@ -167,6 +168,10 @@ pub fn parse(v: &[String]) -> Result<Request, String> {
             "--video-quality" => {
                 let s = val(i, flag)?;
                 r.picture = Some(crate::approachvideo::Picture::parse(&s).ok_or_else(|| format!("{flag}: expected best, high or compact, got '{s}'"))?);
+            }
+            "--video-narration" => {
+                let s = val(i, flag)?;
+                r.talk = Some(crate::approachvideo::Talk::parse(&s).ok_or_else(|| format!("{flag}: expected brief or full, got '{s}'"))?);
             }
             "--video-max-seconds" => r.max_seconds = Some(num(i, flag)?.max(0.1)),
             "--video-tile-timeout" => r.tile_timeout_s = Some(num(i, flag)?.clamp(0.0, 600.0)),
@@ -346,6 +351,7 @@ pub fn plan(r: &Request, date: &str, taken: &dyn Fn(&Path) -> bool) -> Outcome {
     opts.overlays = r.overlays.unwrap_or(opts.overlays);
     opts.view = r.view.unwrap_or(opts.view);
     opts.picture = r.picture.unwrap_or(opts.picture);
+    opts.talk = r.talk.unwrap_or(opts.talk);
     opts.max_seconds = r.max_seconds;
     opts.tile_timeout_s = r.tile_timeout_s.unwrap_or(opts.tile_timeout_s);
     opts.head_motion = r.head_motion;

@@ -147,6 +147,34 @@ impl Picture {
     }
 }
 
+/// How much the coach says aloud.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Talk {
+    /// Each callout, as a crew would call it; its reasons are in the caption and the subtitles. The default.
+    #[default]
+    Brief,
+    /// Each callout and its reasons.
+    Full,
+}
+
+impl Talk {
+    pub fn parse(s: &str) -> Option<Talk> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "brief" | "short" | "callouts" => Some(Talk::Brief),
+            "full" | "all" | "long" => Some(Talk::Full),
+            _ => None,
+        }
+    }
+
+    pub fn arg(self) -> &'static str {
+        match self {
+            Talk::Brief => "brief",
+            Talk::Full => "full",
+        }
+    }
+}
+
 /// What is drawn over the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overlays {
@@ -247,6 +275,9 @@ pub struct Opts {
     /// The picture's quality against the file's size (`best`, `high`, `compact`).
     #[serde(default)]
     pub picture: Picture,
+    /// How much the coach says aloud (`brief`, `full`).
+    #[serde(default)]
+    pub talk: Talk,
 }
 
 fn ultra() -> String {
@@ -259,7 +290,7 @@ fn tile_timeout() -> f64 {
 
 impl Opts {
     pub fn new(out: PathBuf) -> Opts {
-        Opts { out, width: 1920, height: 1080, fps: 30, overlays: Overlays::training(), view: View::Cockpit, head_motion: false, max_seconds: None, quality: ultra(), tile_timeout_s: TILE_TIMEOUT_S, ffmpeg: None, picture: Picture::default() }
+        Opts { out, width: 1920, height: 1080, fps: 30, overlays: Overlays::training(), view: View::Cockpit, head_motion: false, max_seconds: None, quality: ultra(), tile_timeout_s: TILE_TIMEOUT_S, ffmpeg: None, picture: Picture::default(), talk: Talk::default() }
     }
 
     pub fn dt(&self) -> f64 {
@@ -358,6 +389,7 @@ impl Job {
         push("--graphics", v.quality.clone());
         push("--video-tile-timeout", fmt_num(v.tile_timeout_s));
         push("--video-quality", v.picture.arg().into());
+        push("--video-narration", v.talk.arg().into());
         if let Some(s) = v.max_seconds {
             push("--video-max-seconds", fmt_num(s));
         }
@@ -1535,7 +1567,7 @@ impl crate::Game {
             v.voice_note.get_or_insert_with(|| "the voice pack is not installed (Settings, Sound, ATC voices, or --atc-install): the narration is silent; the captions and subtitles carry it".into());
             return;
         }
-        let text = c.spoken();
+        let text = if v.opts.talk == Talk::Brief { c.spoken_brief() } else { c.spoken() };
         match Tts::get().say(&text, COACH_VOICE, 1.0).recv_timeout(std::time::Duration::from_secs(90)) {
             Ok(Ok(s)) => {
                 let secs = s.samples.len() as f64 / s.rate.max(1) as f64;
@@ -1694,23 +1726,27 @@ impl crate::Game {
             Some(c) => t!("video.notice_line", cycle = c.ident.as_str()),
             None => tr("video.notice_line_generated").to_string(),
         };
-        // the captions: the coach's card at the bottom, as a lower third.
+        // the captions: the coach's card at the left, under the profile strip, clear of
+        // the instrument panel and of the runway ahead.
         if o.coach {
             if let Some((c, age)) = ses.coach.current() {
                 let fade = (age / 0.3).clamp(0.0, 1.0) as f32;
-                let w = (screen.width() * 0.62).min(1180.0);
-                egui::Area::new(egui::Id::unique("video_caption")).anchor(Align2::CENTER_BOTTOM, [0.0, -screen.height() * 0.06]).interactable(false).show(ctx, |ui| {
+                // (the strip's own width and height: approachview.rs)
+                let sw = (screen.width() * 0.32).clamp(320.0, 480.0);
+                let top = if o.profile { 12.0 + (sw * 0.34).clamp(116.0, 150.0) + 26.0 } else { 12.0 };
+                let w = sw - 28.0;
+                egui::Area::new(egui::Id::unique("video_caption")).anchor(Align2::LEFT_TOP, [14.0, top]).interactable(false).show(ctx, |ui| {
                     ui.multiply_opacity(fade);
-                    egui::Frame::new().fill(Color32::from_black_alpha(165)).corner_radius(8).inner_margin(egui::Margin::symmetric(22, 14)).show(ui, |ui| {
-                        ui.set_max_width(w);
+                    egui::Frame::new().fill(Color32::from_black_alpha(165)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+                        ui.set_width(w);
                         ui.spacing_mut().item_spacing.y = 6.0;
                         let col = match c.priority {
                             crate::approachcoach::Priority::Urgent => menu::ACCENT,
                             _ => Color32::WHITE,
                         };
-                        ui.add(egui::Label::new(RichText::new(c.text()).font(menu::medium(30.0)).color(col)).wrap());
+                        ui.add(egui::Label::new(RichText::new(c.text()).font(menu::medium(25.0)).color(col)).wrap());
                         for line in c.why_text() {
-                            ui.add(egui::Label::new(RichText::new(line).font(menu::medium(21.0)).color(Color32::from_gray(205))).wrap());
+                            ui.add(egui::Label::new(RichText::new(line).font(menu::medium(18.0)).color(Color32::from_gray(205))).wrap());
                         }
                     });
                 });
@@ -2350,6 +2386,7 @@ mod tests {
         // a smaller file on request: by quality with x264, by bit rate with the others
         assert!(has(&Encoder::X264.args(1920, 1080, 30, Picture::Compact), "-crf", "25") && has(&Encoder::OpenH264.args(1920, 1080, 30, Picture::High), "-b:v", "6221k"));
         assert_eq!((Picture::parse("Small"), Picture::parse("best"), Picture::parse("4k"), Picture::default().arg()), (Some(Picture::Compact), Some(Picture::Best), None, "high"));
+        assert_eq!((Talk::parse("Full"), Talk::parse("callouts"), Talk::parse("quiet"), Talk::default().arg()), (Some(Talk::Full), Some(Talk::Brief), None, "brief"));
         let m = mux_args(&MuxIn { video: Path::new("/t/v.mp4"), audio: Some(Path::new("/t/a.wav")), subs: Some(Path::new("/t/s.srt")), meta: Path::new("/t/m.txt"), images: None, enc: Encoder::X264, size: (1280, 720), picture: Picture::High }, Path::new("/o/K S.mp4"));
         assert!(has(&m, "-map", "1:a:0") && has(&m, "-map", "2:s:0") && has(&m, "-map_chapters", "3") && has(&m, "-c:v", "copy") && has(&m, "-c:s", "mov_text") && has(&m, "-movflags", "+faststart"));
         let fi = m.iter().position(|x| x == "ffmetadata").unwrap();
