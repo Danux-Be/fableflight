@@ -1331,7 +1331,9 @@ pub const MOUSE_ACTIONS: &[&str] = &["prop_up", "prop_down", "cowl_open", "cowl_
     // (the A350's EFIS range selector)
     "nd_range_up", "nd_range_down",
     // (a yoke's AP DISC button, the G650's; the A350's sidestick take-over and A/THR instinctive disconnect pushbuttons)
-    "ap_disc", "athr_disc"];
+    "ap_disc", "athr_disc",
+    // (the Archer's overhead rockers: the fuel pump, the navigation lights, the strobes and the two magnetos)
+    "fuel_pump", "nav_lights", "strobes", "mag_left", "mag_right"];
 
 pub fn action_label(id: &str) -> &str {
     crate::i18n::try_tr(&format!("action.{id}")).unwrap_or(id)

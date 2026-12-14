@@ -24,6 +24,7 @@ pub mod f22;
 pub mod f4;
 pub mod fa18;
 pub mod g650;
+pub mod pa28;
 pub mod sr71;
 pub mod starship;
 pub mod x15;
@@ -113,7 +114,7 @@ pub fn animated_hotspots(controls: &[(Hotspot, Option<usize>)], pose: &[glam::Ma
 }
 
 /// The types built into the game, in the order the menu lists them.
-pub static BUILTIN: [&Spec; 17] = [&c172::SPEC, &dr400::SPEC, &bonanza::SPEC, &b747::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &b2::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &x15::SPEC, &g650::SPEC, &a350::SPEC, &a320::SPEC, &a380::SPEC];
+pub static BUILTIN: [&Spec; 18] = [&c172::SPEC, &dr400::SPEC, &pa28::SPEC, &bonanza::SPEC, &b747::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &b2::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &x15::SPEC, &g650::SPEC, &a350::SPEC, &a320::SPEC, &a380::SPEC];
 
 /// Types added while the game runs: JSBSim aircraft the player downloaded
 /// (see hangar.rs), each flying with a stand-in from `BUILTIN` as its body.
@@ -702,6 +703,7 @@ pub fn liveries(spec: &Spec) -> &'static [Livery] {
     if std::ptr::eq(spec, &c172::SPEC) { c172::LIVERIES }
     else if std::ptr::eq(spec, &dr400::SPEC) { dr400::LIVERIES }
     else if std::ptr::eq(spec, &bonanza::SPEC) { bonanza::LIVERIES }
+    else if std::ptr::eq(spec, &pa28::SPEC) { pa28::LIVERIES }
     else if std::ptr::eq(spec, &b747::SPEC) { b747::LIVERIES }
     else if std::ptr::eq(spec, &g650::SPEC) { g650::LIVERIES }
     else if std::ptr::eq(spec, &a320::SPEC) { a320::LIVERIES }

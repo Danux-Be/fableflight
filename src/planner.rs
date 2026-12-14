@@ -1011,6 +1011,7 @@ fn icao_type(key: &str) -> &'static str {
     match key {
         "c172" => "C172",
         "dr400" => "DR40",
+        "pa28" => "P28A",
         "b747" => "B744",
         "g650" => "GLF6",
         "a350" => "A359",

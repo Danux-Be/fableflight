@@ -219,6 +219,12 @@ static C172RG_POH: Handbook = Handbook {
     estimates: &[Figure::Clean, Figure::Approach, Figure::Vref, Figure::Hold],
 };
 
+static PA28_181_POH: Handbook = Handbook {
+    title: "Piper PA-28-181 Archer III Pilot's Operating Handbook (VB-1611), section 4",
+    url: "https://independentaviation.training/wp-content/uploads/2025/03/Piper-PA-28-181-Archer-III-POH.pdf",
+    estimates: &[Figure::Clean, Figure::Approach, Figure::Vref, Figure::Hold],
+};
+
 impl Schedule {
     /// From the aircraft as it is (its weight now): the `Spec`'s approach
     /// speed and landing flaps, and stall speed margins for the rest. An
@@ -272,6 +278,24 @@ impl Schedule {
                 s.climb_kt = 84.0;
                 // the flaps come up from 20 slowly once at 65 KIAS.
                 s.retract_kt = vec![0.0, 65.0, 65.0, 65.0];
+                Some(s)
+            }
+            Some("pa28") => {
+                s.source = ScheduleSource::Handbook(&PA28_181_POH);
+                // Section 4.5: 75 KIAS on the initial approach, 66 KIAS on
+                // final with 40 degrees of flap; a go-around climbs at the
+                // best angle (64) then the best rate (76), flaps coming up
+                // through 25. The clean, intermediate and reference speeds
+                // are estimates (the handbook gives no VREF as such).
+                s.approach_flaps = 2;
+                s.approach_kt = 75.0;
+                s.landing_flaps = 3;
+                s.final_kt = 66.0;
+                s.vref_kt = 60.0;
+                s.go_around_flaps = 2;
+                s.ga_kt = 64.0;
+                s.climb_kt = 76.0;
+                s.retract_kt = vec![0.0, 64.0, 64.0, 60.0];
                 Some(s)
             }
             _ => None,

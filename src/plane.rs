@@ -253,6 +253,11 @@ pub struct Plane {
     /// switch is off while its partner holds the state on. (All false, both
     /// show the shared state; keys and other controls set both together.)
     pub pair_off: [[bool; 2]; 2],
+    /// A type's own switches (`airframe::Input::Switch`), a bit each. The
+    /// Archer's overhead panel: bit 0 the electric fuel pump, bit 1 the
+    /// navigation lights, bit 2 the strobes. (Other types ignore them: their
+    /// lights follow the electrics alone.)
+    pub switches: u8,
     pub fuel_selector: FuelSelector,
     pub engine_hours: f64,
     pub propeller: f64,
@@ -498,7 +503,9 @@ impl Plane {
             carb_heat: false,
             tow: None,
             pair_off: [[false; 2]; 2],
-            fuel_selector: if spec.id == 10 { FuelSelector::Left } else { FuelSelector::Center },
+            switches: 0b110,
+            // (the Bonanza's and the Archer's selectors have no BOTH)
+            fuel_selector: if matches!(spec.id, 10 | 17) { FuelSelector::Left } else { FuelSelector::Center },
             engine_hours: 1834.6,
             propeller: 1.0,
             prop_coarse: 0.0,
@@ -1164,6 +1171,7 @@ impl Plane {
             Input::Rcs(k) => (self.rcs_cmd[k.min(2) as usize] * if k == 0 { 1.0 } else { -1.0 }) as f32,
             Input::NdRange => self.nd_range as f32,
             Input::MasterArm => self.master_arm as u8 as f32,
+            Input::Switch(k) => (self.switches >> k & 1) as f32,
             Input::Launcher(k) => self.launcher.get(k as usize).copied().unwrap_or(0.0) as f32,
         }
     }
@@ -5616,6 +5624,223 @@ mod tests {
         // the G36's card, at 3805 lb, says 1300 ft on the ground.
         assert!(dist > 270.0 && dist < 420.0 && d50 < 720.0, "{dist} {d50}");
         assert!(p.notes.is_empty() && p.dmg.gear.iter().all(|g| *g), "{:?}", p.notes);
+    }
+
+    const ARCHER: &Spec = &crate::aircraft::pa28::SPEC;
+    /// An Archer weighing `lb`, the tanks `fuel` full, flaps up.
+    fn archer(alt: f64, speed: f64, lb: f64, fuel: f64) -> Plane {
+        let mut p = Plane::spawn(ARCHER, 0.6, -2.1, alt, 0.0, speed);
+        p.fuel = ARCHER.fuel_kg * fuel;
+        p.payload += lb * LB - p.mass();
+        p.configure(0, true, 0.0);
+        p
+    }
+
+    /// The Archer III against its handbook (PA-28-181 POH, VB-1611, section
+    /// 5, at 2550 lb in the standard atmosphere; see aircraft/pa28/mod.rs).
+    #[test]
+    fn performance_is_an_archer() {
+        let w = empty_world();
+        let s = ARCHER;
+        let pe = match &s.engine {
+            Engine::Piston(pe) => pe,
+            _ => unreachable!(),
+        };
+        // Full throttle and level near sea level: 133 KTAS at 2700 rpm.
+        let mut p = archer(150.0, 62.0, 2550.0, 1.0);
+        let (v, _) = fly(&mut p, &w, 240.0, 1.0, hold_alt(150.0));
+        println!("PA28 max level 500 ft, 2550 lb: {:.1} KTAS {:.1} KIAS at {:.0} rpm, power {:.2}, {:.1} gph rich", v * KT, p.ias() * KT, rpm(&p), p.power, gph(&p));
+        assert!(v * KT > 129.0 && v * KT < 137.0 && rpm(&p) > 2620.0 && rpm(&p) < 2760.0, "{} {}", v * KT, rpm(&p));
+
+        // The cruise: 75 % at 5000 and 7000 ft (125.5 and 128 KTAS by the
+        // speed-power chart), 65 % and 55 % at 7000 ft (about 118 and 107).
+        for (pw, alt, book) in [(0.75, 1524.0, 125.5), (0.75, 2134.0, 128.0), (0.65, 2134.0, 118.0), (0.55, 2134.0, 107.0)] {
+            let mut p = archer(alt, 60.0, 2550.0, 1.0);
+            let (v, thr) = level_at_power(&mut p, &w, alt, pw);
+            let rich = gph(&p);
+            p.mixture = 0.45;
+            fly(&mut p, &w, 30.0, thr, hold_alt(alt));
+            println!("PA28 {:.0}% at {:.0} ft: {:.1} KTAS {:.1} KIAS, power {:.2}, throttle {thr:.2}, {:.0} rpm, {rich:.1} gph rich, {:.1} leaned (book {book} KTAS)", pw * 100.0, alt / 0.3048, v * KT, p.ias() * KT, p.power, rpm(&p), gph(&p));
+            assert!((v * KT - book).abs() < 4.5, "{} at {pw} {alt}", v * KT);
+            if pw == 0.75 {
+                // 11.0 gal/h at 75 %, leaned to best economy.
+                assert!((gph(&p) - 11.0).abs() < 1.2, "{}", gph(&p));
+            }
+        }
+
+        // The climb at 76 KIAS, sea level: 667 ft/min; and either side of it.
+        let mut p = archer(150.0, 39.1, 2550.0, 1.0);
+        let (v, vs) = fly(&mut p, &w, 90.0, 1.0, |p| (p.ias() - 39.1) * 0.04);
+        println!("PA28 climb at {:.0} KTAS (76 KIAS), 2550 lb: {:.0} fpm, {:.0} rpm, {:.1} gph", v * KT, vs * 196.85, rpm(&p), gph(&p));
+        assert!(vs * 196.85 > 600.0 && vs * 196.85 < 740.0, "{}", vs * 196.85);
+        for kias in [64.0, 90.0] {
+            let mut p = archer(150.0, kias / KT, 2550.0, 1.0);
+            let (_, vs) = fly(&mut p, &w, 90.0, 1.0, move |p| (p.ias() - kias / KT) * 0.04);
+            println!("PA28   at {kias:.0} KIAS: {:.0} fpm", vs * 196.85);
+        }
+        // The service ceiling, 14,085 ft: about 100 ft/min left there.
+        let mut p = archer(4293.0, 50.0, 2550.0, 1.0);
+        let (v, vs) = fly(&mut p, &w, 120.0, 1.0, |p| (p.ias() - 37.5) * 0.04);
+        println!("PA28 at 14,085 ft, {:.0} KTAS: {:.0} fpm, {:.0} rpm, power {:.2}", v * KT, vs * 196.85, rpm(&p), p.power);
+        assert!(vs * 196.85 > 20.0 && vs * 196.85 < 220.0, "{}", vs * 196.85);
+
+        // The glide at 76 KIAS, throttle closed, the propeller windmilling:
+        // the handbook's chart gives about 1.7 nm per 1000 ft (10:1).
+        let mut p = archer(1500.0, 40.0, 2550.0, 1.0);
+        let (v, vs) = fly(&mut p, &w, 90.0, 0.0, |p| (p.ias() - 39.1) * 0.04);
+        let glide = (v * v - vs * vs).sqrt() / -vs;
+        println!("PA28 idle glide at 76 KIAS: {glide:.1}:1, {:.0} fpm, {:.0} rpm", vs * 196.85, rpm(&p));
+        assert!(glide > 8.8 && glide < 12.0, "{glide}");
+
+        // The stall at 2550 lb, by the lift slope: 50 KIAS clean, 45 with 40° of flap.
+        let m = 2550.0 * LB;
+        let vs_at = |flap_cl: f64, a: f64| (2.0 * m * 9.81 / (RHO0 * s.wing_area * (s.cl0 + flap_cl + s.cl_a * a))).sqrt() * KT;
+        let (clean, full) = (vs_at(0.0, s.stall_alpha), vs_at(s.flap_cl, s.stall_alpha - s.stall_flap));
+        println!("PA28 stall 2550 lb by the coefficients: {clean:.1} clean, {full:.1} full flaps");
+        // And flown: power off, slowing a knot a second until the nose drops.
+        for (notch, book) in [(0u8, 50.0), (3, 45.0)] {
+            let mut p = archer(1000.0, 36.0, 2550.0, 1.0);
+            p.configure(notch, true, 0.0);
+            let dt = 1.0 / 180.0;
+            let (mut slow, mut t): (f64, f64) = (1e9, 0.0);
+            let mut target = 34.0;
+            while t < 60.0 {
+                target -= 0.5 * dt;
+                let c = Controls { pitch: ((p.ias() - target) * 0.08 - p.omega.x * 0.4).clamp(-1.0, 1.0), roll: (p.right().dot(p.pos.normalize()) * 3.0 + p.omega.z * 0.5).clamp(-1.0, 1.0), ..Default::default() };
+                assert!(p.step(dt, &c, &w).is_none());
+                slow = slow.min(p.ias());
+                t += dt;
+            }
+            println!("PA28 flown stall, flaps notch {notch}: slowest {:.1} KIAS (book {book})", slow * KT);
+            assert!((slow * KT - book).abs() < 3.5, "{}", slow * KT);
+        }
+
+        // On the ground: 2240 to 2340 rpm static at full throttle (the type certificate).
+        let ws = Plane::prop_equilibrium(pe, 1.0, 0.0, RHO0) * 60.0 / std::f64::consts::TAU;
+        let wi = Plane::prop_equilibrium(pe, 0.0, 0.0, RHO0) * 60.0 / std::f64::consts::TAU;
+        let t0 = Plane::spawn(s, 0.6, -2.1, 0.0, 0.0, 0.0).thrust(1.0, 0.0, 0.0);
+        println!("PA28 static {ws:.0} rpm, idle {wi:.0} rpm, thrust {t0:.0} N");
+        assert!(ws > 2240.0 && ws < 2340.0 && wi > 550.0 && wi < 900.0, "{ws} {wi}");
+    }
+
+    /// The handbook's start ([P] 4.5) from cold and dark: battery master,
+    /// fuel pump, the left magneto, mixture rich, the throttle cracked, the
+    /// starter held until it fires; then the right magneto.
+    #[test]
+    fn an_archer_starts_from_cold() {
+        let w = flat_world();
+        let mut p = Plane::spawn_ground(ARCHER, 37.6, -122.37, 0.0, 0.5, 0.0);
+        p.fuel = ARCHER.fuel_kg;
+        p.hold = false;
+        p.t = 2.0;
+        p.parking_brake = true;
+        p.cold_and_dark();
+        let dt = 1.0 / 180.0;
+        let mut c = Controls::default();
+        for _ in 0..360 {
+            assert!(p.step(dt, &c, &w).is_none());
+        }
+        assert!(!p.running && p.prop_rate < 0.5, "cold: {}", p.prop_rate);
+        // The starter alone, the battery off: nothing turns.
+        c.starter = true;
+        for _ in 0..360 {
+            assert!(p.step(dt, &c, &w).is_none());
+        }
+        assert!(p.prop_rate < 0.5, "no battery: {}", p.prop_rate);
+        p.sys.elec.master = true;
+        p.switches |= 1;
+        (p.ignition, p.pair_off[0]) = (true, [false, true]);
+        (p.mixture, p.throttle) = (0.6, 0.0);
+        let mut t = 0.0;
+        while t < 10.0 && !(p.running && p.prop_rate > 50.0) {
+            assert!(p.step(dt, &c, &w).is_none());
+            t += dt;
+        }
+        println!("PA28 cold start: firing after {t:.1} s of the starter, {:.0} rpm", p.prop_rate * 60.0 / std::f64::consts::TAU);
+        assert!(p.running && t < 8.0, "{t}");
+        c.starter = false;
+        p.pair_off[0] = [false, false];
+        for _ in 0..1800 {
+            assert!(p.step(dt, &c, &w).is_none());
+        }
+        let rpm = p.prop_rate * 60.0 / std::f64::consts::TAU;
+        println!("PA28 idle after the start: {rpm:.0} rpm, throttle {:.2}", p.throttle);
+        assert!(p.running && (500.0..1300.0).contains(&rpm), "{rpm}");
+    }
+
+    #[test]
+    fn an_archer_takes_off_and_lands() {
+        let w = flat_world();
+        let s = ARCHER;
+        let mut p = Plane::spawn_ground(s, 37.6, -122.37, 0.0, 0.5, 0.0);
+        p.fuel = s.fuel_kg;
+        p.payload += 2550.0 * LB - p.mass();
+        p.hold = false;
+        p.t = 2.0;
+        // Flaps 25°: the handbook's short-field setting (1135 ft on the ground).
+        p.flap_set = 2;
+        p.flaps = s.flap_frac(2);
+        let dt = 1.0 / 180.0;
+        let (mut lifted, mut fifty, mut t) = (None, None, 0.0);
+        let start = p.pos;
+        let f0 = p.forward();
+        let h0 = geo::pos_to_lla(p.pos).2;
+        let mut max_rpm: f64 = 0.0;
+        while t < 60.0 {
+            let pitch_deg = (p.forward().dot(p.pos.normalize())).asin().to_degrees();
+            // The short-field technique ([P] 4.5): lift off at 55 KIAS, then
+            // the attitude that passes 50 ft at 60 KIAS (the nose up or down
+            // about 9 degrees as the speed runs ahead of or behind 60).
+            let want = if p.on_ground { 9.0 } else { (9.0 + (p.ias() * KT - 60.0) * 1.5).clamp(4.0, 15.0) };
+            let pitch = if p.ias() * KT > 54.0 { ((want - pitch_deg) * 0.15 - p.omega.x * 0.3).clamp(-1.0, 1.0) } else { 0.0 };
+            let yaw = (f0.cross(p.forward()).dot(p.pos.normalize()) * 3.0 + p.omega.y * 1.5).clamp(-1.0, 1.0);
+            let roll = if p.on_ground { 0.0 } else { (p.right().dot(p.pos.normalize()) * 3.0 + p.omega.z * 0.5).clamp(-1.0, 1.0) };
+            let c = Controls { throttle: 1.0, pitch, roll, yaw, ..Default::default() };
+            assert!(p.step(dt, &c, &w).is_none(), "{:?}", p.notes);
+            max_rpm = max_rpm.max(rpm(&p));
+            let h = geo::pos_to_lla(p.pos).2 - h0;
+            if lifted.is_none() && !p.on_ground && t > 3.0 {
+                lifted = Some(((p.pos - start).length(), p.ias(), t));
+            }
+            if fifty.is_none() && lifted.is_some() && h > 15.24 + p.wheel_height() {
+                fifty = Some(((p.pos - start).length(), p.ias()));
+            }
+            t += dt;
+        }
+        let (dist, vlo, tlo) = lifted.expect("it never left the ground");
+        let (d50, v50) = fifty.expect("never reached 50 ft");
+        let (_, _, h) = geo::pos_to_lla(p.pos);
+        println!("PA28 2550 lb, flaps 25: lift-off after {tlo:.0} s, {dist:.0} m ({:.0} ft) at {:.0} KIAS; 50 ft at {d50:.0} m ({:.0} ft), {:.0} KIAS; at 60 s {h:.0} m; peak {max_rpm:.0} rpm", dist / 0.3048, vlo * KT, d50 / 0.3048, v50 * KT);
+        // The book: 1135 ft on the ground, about 1600 ft over 50 ft. The
+        // simulator's ground roll is shorter (see aircraft/pa28/mod.rs).
+        assert!(dist > 240.0 && dist < 410.0 && d50 > 400.0 && d50 < 620.0, "{dist} {d50}");
+        assert!(p.notes.is_empty() && p.dmg.gear.iter().all(|g| *g), "{:?}", p.notes);
+
+        // The landing roll: on the ground at 45 KIAS with full flaps, the
+        // throttle closed and the brakes on (the book: 920 ft).
+        let mut p = Plane::spawn_ground(s, 37.6, -122.37, 0.0, 0.5, 0.0);
+        p.fuel = s.fuel_kg;
+        p.payload += 2550.0 * LB - p.mass();
+        p.hold = false;
+        p.t = 2.0;
+        p.throttle = 0.0;
+        p.flap_set = 3;
+        p.flaps = s.flap_frac(3);
+        for _ in 0..360 {
+            p.step(dt, &Controls::default(), &w);
+        }
+        p.vel = p.forward() * 45.0 / KT;
+        let start = p.pos;
+        let mut t = 0.0;
+        while p.vel.length() > 0.5 && t < 60.0 {
+            let c = Controls { brake: true, pitch: 0.3, ..Default::default() };
+            assert!(p.step(dt, &c, &w).is_none(), "{:?}", p.notes);
+            t += dt;
+        }
+        let roll = (p.pos - start).length();
+        println!("PA28 landing roll from 45 KIAS, 2550 lb: {roll:.0} m ({:.0} ft) in {t:.0} s", roll / 0.3048);
+        // (The book's 920 ft is not matched: see aircraft/pa28/mod.rs.)
+        assert!(roll > 60.0 && roll < 300.0, "{roll}");
     }
 
     #[test]
