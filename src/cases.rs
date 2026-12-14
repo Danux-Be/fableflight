@@ -18,6 +18,7 @@
 //! the globe is zoomed in. Clicking a bubble zooms in on it.
 use crate::accidents::{self, Cause, Db, Filter, Fly, Op, PhaseGroup, Rec};
 use crate::menu::{self, ACCENT, DIM, TEXT};
+use crate::recon::{self, Src};
 use crate::{aircraft, i18n, padui, t, Game, Mode};
 use egui::{vec2, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui};
 use glam::{DVec3, Mat4};
@@ -42,6 +43,13 @@ pub enum Act {
     Select(u32),
     /// turn the globe to a spot and height (degrees, metres)
     LookAt(f64, f64, f64),
+    /// show the briefing for a record ("Fly this")
+    Brief(u32),
+    /// fly the reconstruction of a record (from the briefing, or again from the debrief)
+    Fly(u32),
+    /// the debrief: carry on flying, or back to the accident globe
+    KeepFlying,
+    ToGlobe,
 }
 
 /// A bubble of records drawn last frame: centre (physical pixels), radius, where it is on the globe.
@@ -85,6 +93,8 @@ pub struct Cases {
     bubbles: Vec<Bubble>,
     /// the timeline handle being dragged: 0 the start, 1 the end
     drag: Option<u8>,
+    /// the briefing showing, and its plan
+    pub brief: Option<recon::Plan>,
 }
 
 /// "12 345", the menus' way.
@@ -94,7 +104,7 @@ fn n(x: usize) -> String {
 
 impl Cases {
     pub fn new() -> Self {
-        Cases { back: menu::Screen::Activities, filter: Filter::default(), more: false, card: None, hover: None, set: Vec::new(), set_key: None, counts: Counts::default(), hist: Vec::new(), hist_key: None, in_view: Vec::new(), pins: Vec::new(), bubbles: Vec::new(), drag: None }
+        Cases { back: menu::Screen::Activities, filter: Filter::default(), more: false, card: None, hover: None, set: Vec::new(), set_key: None, counts: Counts::default(), hist: Vec::new(), hist_key: None, in_view: Vec::new(), pins: Vec::new(), bubbles: Vec::new(), drag: None, brief: None }
     }
 
     /// The records the filter lets through (filtered again only when it changes).
@@ -761,6 +771,11 @@ pub fn card(ui: &mut Ui, i: u32, max_h: f32) -> Option<Act> {
         });
     });
     ui.add_space(6.0);
+    let flyable = r.fly != Fly::ReadOnly && r.has_pos();
+    let fly = menu::wide_button(ui, t!("cases.fly"), padui::Hint::of("", "A"), true, flyable).on_disabled_hover_text(if r.has_pos() { t!("cases.fly_read_only") } else { t!("cases.fly_no_pos") });
+    if fly.clicked() {
+        act = Some(Act::Brief(i));
+    }
     if menu::wide_button(ui, t!("cases.read_report"), padui::Hint::Text(t!("cases.opens_browser")), false, true).on_hover_text(accidents::report_url(r.ntsb)).clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(accidents::report_url(r.ntsb)));
     }
@@ -816,6 +831,196 @@ fn paper(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// A panel of what the game does, on glass.
+fn glass(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    egui::Frame::new().fill(Color32::from_white_alpha(8)).stroke(Stroke::new(1.0, Color32::from_white_alpha(16))).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(title).size(10.5).strong().color(ACCENT));
+        body(ui);
+    });
+}
+
+/// A screen-wide shade under a briefing or a debrief, which also keeps
+/// clicks from going through to what is behind.
+fn shade(ctx: &egui::Context, id: &str, alpha: u8) {
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::unique(id)).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+        ui.allocate_response(screen.size(), Sense::click());
+        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(alpha));
+    });
+}
+
+/// The briefing before a reconstruction: what happened, from the record
+/// only, then how the game sets it up, line by line with where each setting
+/// came from, and what it cannot reproduce.
+pub fn briefing(ctx: &egui::Context, plan: &recon::Plan) -> Option<Act> {
+    let db = Db::get();
+    let r = &db.recs[plan.idx as usize];
+    let mut act = None;
+    let screen = ctx.content_rect();
+    shade(ctx, "brief_dim", 150);
+    let w = (screen.width() - 60.0).min(640.0);
+    egui::Area::new(egui::Id::unique("brief")).order(egui::Order::Foreground).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        menu::panel().inner_margin(16.0).show(ui, |ui| {
+            ui.set_width(w);
+            ui.label(RichText::new(t!("recon.brief.title")).size(11.5).strong().color(ACCENT));
+            ui.label(RichText::new(format!("{} · {}", r.aircraft(), r.place())).font(menu::bold(19.0)).color(Color32::WHITE));
+            ui.label(RichText::new(format!("{}, {} · NTSB {} · {}", r.date_str(), r.time_str(), r.ntsb, r.fly.name())).size(12.5).color(DIM));
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().id_salt("brief_scroll").max_height((screen.height() - 230.0).max(150.0)).show(ui, |ui| {
+                paper(ui, t!("recon.brief.what_happened"), |ui| {
+                    let reg = if r.reg.is_empty() { t!("recon.brief.reg_not_recorded").to_string() } else { r.reg.to_string() };
+                    let reg = if r.n_aircraft > 1 { t!("recon.brief.one_of", reg = reg, n = r.n_aircraft) } else { reg };
+                    let what = if r.incident { t!("recon.brief.an_incident") } else { t!("recon.brief.an_accident") };
+                    let mut s = t!("recon.brief.story", date = r.date_str(), time = r.time_str(), ac = r.aircraft(), reg = reg, op = accidents::far_name(r.far).to_lowercase(), what = what, place = r.place());
+                    let tx = db.text(plan.idx);
+                    if !tx.defining.is_empty() {
+                        s += " ";
+                        s += &t!("recon.brief.defining", ev = tx.defining);
+                    }
+                    s += " ";
+                    s += &t!("recon.brief.injuries", f = r.fatal, s = r.serious, m = r.minor, u = r.uninjured, d = r.damage_name().to_lowercase());
+                    ui.add(egui::Label::new(RichText::new(s).size(12.5).color(INK)).wrap());
+                    let wx: Vec<String> = conditions(r).into_iter().filter_map(|(k, v)| v.map(|v| format!("{}: {v}", k.to_lowercase()))).collect();
+                    let wx = if wx.is_empty() { t!("recon.brief.none_recorded").to_string() } else { wx.join("; ") };
+                    ui.add(egui::Label::new(RichText::new(t!("recon.brief.conditions", wx = wx)).size(12.0).color(INK)).wrap());
+                    ui.label(RichText::new(t!("recon.brief.cause_later")).size(11.0).italics().color(PAPER_DIM));
+                });
+                ui.add_space(6.0);
+                glass(ui, t!("recon.brief.setup"), |ui| {
+                    egui::Grid::new("brief_lines").num_columns(3).spacing([8.0, 3.0]).show(ui, |ui| {
+                        for l in &plan.lines {
+                            ui.label(RichText::new(l.what).size(12.0).color(DIM));
+                            let (tag, col) = match l.src {
+                                Src::Record => (t!("recon.brief.src_record"), Color32::from_rgb(120, 230, 140)),
+                                Src::Default => (t!("recon.brief.src_default"), Color32::from_rgb(255, 170, 60)),
+                                Src::Game => (t!("recon.brief.src_game"), Color32::from_rgb(150, 180, 255)),
+                            };
+                            ui.label(RichText::new(tag).size(10.5).strong().color(col));
+                            ui.add(egui::Label::new(RichText::new(&l.value).size(12.0).color(TEXT)).wrap());
+                            ui.end_row();
+                        }
+                    });
+                    ui.label(RichText::new(t!("recon.brief.src_key")).size(10.5).color(DIM));
+                });
+                ui.add_space(6.0);
+                if let Some(sc) = recon::scenario(r.ntsb) {
+                    glass(ui, t!("recon.brief.lesson"), |ui| {
+                        for n in sc.notes {
+                            ui.add(egui::Label::new(RichText::new(*n).size(12.0).color(TEXT)).wrap());
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+                glass(ui, t!("recon.brief.cannot"), |ui| {
+                    for c in &plan.caveats {
+                        ui.add(egui::Label::new(RichText::new(format!("• {c}")).size(12.0).color(TEXT)).wrap());
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(RichText::new(t!("recon.brief.site_note")).size(11.5).color(DIM));
+            });
+            ui.add_space(8.0);
+            ui.columns(2, |c| {
+                if menu::wide_button(&mut c[0], t!("recon.brief.back"), padui::Hint::of("Esc", "B"), false, true).clicked() {
+                    act = Some(Act::Back);
+                }
+                if menu::wide_button(&mut c[1], t!("recon.brief.fly"), padui::Hint::of("Enter", "A"), true, true).clicked() {
+                    act = Some(Act::Fly(plan.idx));
+                }
+            });
+        });
+    });
+    act
+}
+
+/// The debrief at the end of a reconstruction: the NTSB's probable cause
+/// and findings first, as they stand, then what this flight did, kept apart.
+pub fn debrief(ctx: &egui::Context, f: &recon::Flight, crashed: bool) -> Option<Act> {
+    let db = Db::get();
+    let i = f.plan.idx;
+    let r = &db.recs[i as usize];
+    let tx = db.text(i);
+    let mut act = None;
+    let screen = ctx.content_rect();
+    shade(ctx, "debrief_dim", 120);
+    let w = (screen.width() - 60.0).min(640.0);
+    egui::Area::new(egui::Id::unique("debrief")).order(egui::Order::Foreground).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        menu::panel().inner_margin(16.0).show(ui, |ui| {
+            ui.set_width(w);
+            ui.label(RichText::new(t!("recon.debrief.title")).size(11.5).strong().color(ACCENT));
+            ui.label(RichText::new(format!("{} · {} · {}", r.aircraft(), r.place(), r.date_str())).font(menu::bold(18.0)).color(Color32::WHITE));
+            ui.label(RichText::new(format!("NTSB {}", r.ntsb)).monospace().size(12.5).color(DIM));
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().id_salt("debrief_scroll").max_height((screen.height() - 220.0).max(150.0)).show(ui, |ui| {
+                paper(ui, t!("recon.debrief.found"), |ui| {
+                    if !tx.cause.is_empty() {
+                        ui.label(RichText::new(t!("recon.debrief.probable_cause")).size(11.0).strong().color(INK));
+                        ui.add(egui::Label::new(RichText::new(format!("“{}”", tx.cause)).size(13.0).color(INK)).wrap());
+                    } else if r.named {
+                        ui.add(egui::Label::new(RichText::new(t!("cases.named")).size(12.5).italics().color(INK)).wrap());
+                    } else {
+                        ui.add(egui::Label::new(RichText::new(r.status.no_cause()).size(12.5).italics().color(INK)).wrap());
+                    }
+                    let cited: Vec<&(char, &str)> = tx.findings.iter().flatten().filter(|x| x.0 == 'C' || x.0 == 'F').collect();
+                    if !cited.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(t!("recon.debrief.cited")).size(11.0).strong().color(INK));
+                        for (flag, s) in cited {
+                            ui.add(egui::Label::new(RichText::new(format!("{flag}  {s}")).size(11.5).color(INK)).wrap());
+                        }
+                    }
+                    ui.label(RichText::new(r.status.name()).size(10.5).color(PAPER_DIM));
+                });
+                ui.add_space(6.0);
+                glass(ui, t!("recon.debrief.yours"), |ui| {
+                    egui::Grid::new("debrief_flight").num_columns(2).spacing([12.0, 3.0]).show(ui, |ui| {
+                        let row = |ui: &mut Ui, k: &str, v: String| {
+                            ui.label(RichText::new(k).size(12.0).color(DIM));
+                            ui.label(RichText::new(v).size(12.5).color(TEXT));
+                            ui.end_row();
+                        };
+                        let outcome = f.outcome.as_ref().map(|o| o.text()).unwrap_or_else(|| if crashed { t!("recon.out.crashed").to_string() } else { t!("recon.debrief.in_flight").to_string() });
+                        row(ui, t!("recon.debrief.outcome"), outcome);
+                        row(ui, t!("recon.debrief.time"), crate::profile::hhmm(f.t));
+                        let near = if f.closest.is_finite() {
+                            let nm = format!("{:.1}", f.closest / 1852.0).replace('.', i18n::lang().text("number.decimal_point"));
+                            let m = n(f.closest.round() as usize);
+                            if r.pos.approximate() { t!("recon.debrief.closest_approx", nm = nm, m = m) } else { t!("recon.debrief.closest", nm = nm, m = m) }
+                        } else {
+                            "—".into()
+                        };
+                        row(ui, t!("recon.debrief.closest_to"), near);
+                        if let Some(l) = &f.landing {
+                            row(ui, t!("recon.debrief.landing"), l.summary());
+                        }
+                    });
+                    let plane = aircraft::by_key(f.plan.aircraft).map_or("", |s| s.name);
+                    let note = if r.fly == Fly::InType { t!("recon.debrief.note_in_type", plane = plane) } else { t!("recon.debrief.note_similar", plane = plane) };
+                    ui.add(egui::Label::new(RichText::new(note).size(11.0).color(DIM)).wrap());
+                });
+            });
+            ui.add_space(8.0);
+            if menu::wide_button(ui, t!("cases.read_report"), padui::Hint::Text(t!("cases.opens_browser")), false, true).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(accidents::report_url(r.ntsb)));
+            }
+            ui.columns(3, |c| {
+                if menu::wide_button(&mut c[0], t!("recon.debrief.again"), padui::Hint::None, false, true).clicked() {
+                    act = Some(Act::Fly(i));
+                }
+                if menu::wide_button(&mut c[1], t!("recon.debrief.globe"), padui::Hint::None, false, true).clicked() {
+                    act = Some(Act::ToGlobe);
+                }
+                let go_on = if crashed { t!("recon.debrief.close") } else { t!("recon.debrief.keep_flying") };
+                if menu::wide_button(&mut c[2], go_on, padui::Hint::of("Enter", "B"), true, true).clicked() {
+                    act = Some(Act::KeepFlying);
+                }
+            });
+        });
+    });
+    act
+}
+
 impl Game {
     /// The accident globe, looking at the United States (where most of the
     /// NTSB's investigations are); Esc goes back to `back`.
@@ -830,6 +1035,7 @@ impl Game {
     /// Carry out what the accident screens asked for.
     pub(crate) fn case_act(&mut self, a: Act) {
         match a {
+            Act::Back if self.cases.brief.is_some() => self.cases.brief = None,
             Act::Back if self.cases.card.is_some() => self.cases.card = None,
             Act::Back => {
                 self.menu.screen = self.cases.back;
@@ -843,6 +1049,11 @@ impl Game {
                 }
             }
             Act::LookAt(lat, lon, alt) => self.menu.look_at(lat, lon, alt),
+            Act::Brief(i) => self.cases.brief = Some(recon::plan(i, &Db::get().recs[i as usize])),
+            Act::Fly(i) => self.fly_case(i),
+            // the debrief put away: the flight goes on (in the reconstruction's weather) as an ordinary one
+            Act::KeepFlying => self.recon.flight = None,
+            Act::ToGlobe => self.accidents_from_flight(),
         }
     }
 
@@ -852,7 +1063,11 @@ impl Game {
     pub(crate) fn accidents_ui(&mut self, ctx: &egui::Context, painter: &egui::Painter, vp: Mat4, cam: DVec3, w: f32, h: f32) -> Option<Act> {
         let ppp = ctx.pixels_per_point();
         self.cases.draw_globe(painter, vp, cam, w, h, ppp, self.menu.alt, self.real);
-        self.cases.panels(ctx)
+        let act = self.cases.panels(ctx);
+        match &self.cases.brief {
+            Some(plan) => briefing(ctx, plan).or(act),
+            None => act,
+        }
     }
 
     /// The gamepad's X on the accident globe: the pin at the crosshair, else the bubble.
@@ -909,10 +1124,15 @@ impl Game {
     }
 
     /// Back to the start screen from a flight, on the accident globe (the
-    /// pause menu's "Real accidents").
+    /// pause menu's "Real accidents", the debrief's "Accident globe"), with
+    /// the card of the reconstruction just flown.
     pub(crate) fn accidents_from_flight(&mut self) {
+        let case = self.recon.flight.as_ref().map(|f| f.plan.idx);
         self.to_globe();
         self.open_accidents(menu::Screen::Fly);
+        if let Some(i) = case {
+            self.case_act(Act::Select(i));
+        }
         debug_assert!(self.mode == Mode::Menu);
     }
 }

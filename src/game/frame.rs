@@ -162,6 +162,7 @@ impl Game {
         if let Some(s) = self.pending_trainer.take() {
             self.start_approach(s);
         }
+        self.recon_starts();
         // Released once the ground under the wheels is there in full detail.
         if let Some((lat, lon, until)) = self.hold_spot {
             let fine = self.world.ground_zoom(lat, lon).is_some_and(|z| z >= self.world.max_zoom.min(16));
@@ -361,7 +362,7 @@ impl Game {
                 self.end_flight(false);
             }
             if self.flight.is_none() {
-                self.flight = Some(flightlog::Tracker::new(self.spec.name));
+                self.flight = Some(flightlog::Tracker::new(self.spec.name).case(self.recon_case()));
             }
             if let Some(a) = self.challenge.as_mut().filter(|a| !a.briefed && !self.menu.starting && self.airport_rx.is_none()) {
                 a.briefed = true;
@@ -677,6 +678,7 @@ impl Game {
                 self.trainer_hold(cs, ap_due);
             }
         }
+        self.recon_watch(dt);
         crate::gputime::cpu("sim.flight_physics+weapons");
         if self.r.xr_active() && !in_menu {
             let shock = std::mem::take(&mut self.vr_impact_shock);
@@ -1014,7 +1016,8 @@ impl Game {
             self.orbit += dt_real * 0.1;
             let (e, n, u) = geo::enu(cr.site);
             let back = (self.cam_pos - centre).normalize_or_zero();
-            let orbit_rate = if self.r.xr_active() { 0.0 } else { 0.12 };
+            // (an accident reconstruction's crash is watched from where the camera is, not circled)
+            let orbit_rate = if self.r.xr_active() || self.recon.flight.is_some() { 0.0 } else { 0.12 };
             let mut a = self.cam_ang.unwrap_or_else(|| back.dot(n).atan2(back.dot(e))) + dt_real * orbit_rate;
             let horiz = |a: f64| e * a.cos() + n * a.sin();
             // Keep a clear view: swing round, or rise a little, to see past

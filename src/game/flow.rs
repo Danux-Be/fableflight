@@ -308,6 +308,7 @@ impl Game {
     /// Back to the globe, looking at where we were.
     pub(crate) fn to_globe(&mut self) {
         self.end_flight(false);
+        self.leave_case();
         self.trainer = None;
         self.end_mission();
         self.career_flight = None;
@@ -334,6 +335,7 @@ impl Game {
             self.challenge_landed(l);
             self.career_landed(l);
             self.pilot_landed(l);
+            self.recon_landed(l);
         }
         if let flightlog::Event::TakeOff { .. } = &ev {
             self.pilot_takeoff();

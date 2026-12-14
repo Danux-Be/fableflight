@@ -1,7 +1,6 @@
 // release builds are a windowed app: no console window of their own on windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![recursion_limit = "256"]
-#[allow(dead_code)] // (the reconstruction uses the rest of it from the next commit on)
 mod accidents;
 mod aero;
 mod airframe;
@@ -38,6 +37,7 @@ mod copilot;
 mod career;
 mod career_ui;
 mod cases;
+mod recon;
 mod activities;
 mod pilot;
 mod widgets;
@@ -212,6 +212,10 @@ enum PauseAct {
     Globe,
     /// back to the globe, showing the real accidents (cases.rs)
     Accidents,
+    /// end the accident reconstruction being flown, for its debrief (recon.rs)
+    EndCase,
+    /// an NTSB record's card on the accident globe
+    Case(u32),
     Quit,
     /// fly a landing challenge (challenge::ALL)
     Challenge(usize),
@@ -729,6 +733,8 @@ struct Game {
     activity_tab: usize,
     /// the accident globe (cases.rs): its filters, the open card
     cases: cases::Cases,
+    /// an accident reconstruction: the one flown (or just over, its debrief up), one being prepared (recon.rs)
+    recon: recon::State,
     /// arcade mode (settings.rs): the fun features on
     arcade: bool,
     /// a building crashed into always comes down whole (settings.rs)

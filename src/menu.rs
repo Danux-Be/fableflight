@@ -978,6 +978,7 @@ pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
         ("J", "full-size map: drag to move, wheel to zoom"),
         ("F12", "screenshot"),
         ("F9", "approach trainer: fix gates and profile on / off"),
+        ("F9", "accident reconstruction: end it for the debrief"),
         (",", "approach trainer: the plate"),
         ("F11 / Alt+Enter", "full screen / window"),
     ]),

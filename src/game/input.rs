@@ -955,6 +955,11 @@ impl Game {
                     self.pad_home = true;
                 }
                 Screen::Fly if enter => self.begin(),
+                // Enter on an accident's briefing flies it
+                Screen::Accidents if enter && self.cases.brief.is_some() => {
+                    let i = self.cases.brief.as_ref().map_or(0, |p| p.idx);
+                    self.case_act(cases::Act::Fly(i));
+                }
                 Screen::Aircraft if enter && self.menu.air_tab == hangar_ui::Tab::Mine => {
                     self.menu.aircraft = self.menu.air_view;
                     self.menu.screen = self.menu.air_back;
@@ -987,6 +992,8 @@ impl Game {
             return;
         }
         match code {
+            // Enter puts a reconstruction's debrief away, flying on
+            KeyCode::Enter | KeyCode::NumpadEnter if self.recon.flight.as_ref().is_some_and(|f| f.debrief_up()) => self.case_act(cases::Act::KeepFlying),
             KeyCode::Tab => self.flight_menu_key(),
             KeyCode::Escape if self.radial.open => self.radial.open = false,
             // Esc closes a pop-up window first; otherwise it pauses.
@@ -1101,6 +1108,7 @@ impl Game {
                 self.status_until = self.real + 3.0;
             }
             KeyCode::KeyJ => self.minimap.toggle_full(),
+            KeyCode::F9 if self.recon_live() => self.end_case(recon::Outcome::Ended),
             KeyCode::F9 if self.trainer.is_some() => self.trainer_guides_toggle(),
             KeyCode::Comma if self.trainer.is_some() => self.plate_toggle(),
             KeyCode::Insert => {

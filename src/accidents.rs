@@ -769,6 +769,7 @@ pub struct Video {
 }
 
 impl Video {
+    #[allow(dead_code)] // (the video debriefs come in the next commit)
     pub fn url(&self) -> String {
         format!("https://www.youtube.com/watch?v={}", self.id)
     }
@@ -799,6 +800,7 @@ pub struct Db {
     pub recs: Vec<Rec>,
     /// the same records, packed for the globe
     pub pts: Vec<Pt>,
+    #[allow(dead_code)] // (the video debriefs come in the next commit)
     pub videos: Vec<Video>,
     by_ntsb: HashMap<&'static str, u32>,
     grid: HashMap<(i16, i16), Vec<u32>>,
@@ -1005,6 +1007,7 @@ impl Db {
     }
 
     /// The video debriefs of a record.
+    #[allow(dead_code)] // (the video debriefs come in the next commit)
     pub fn videos_of(&self, i: u32) -> Vec<&Video> {
         let r = &self.recs[i as usize];
         self.videos.iter().filter(|v| v.ntsb == r.ntsb).collect()

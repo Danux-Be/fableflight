@@ -51,7 +51,10 @@ fn flight_row(ui: &mut egui::Ui, f: &Flight, odd: bool) {
         p.galley(at, g, col);
     };
     cell(0, &profile::flight_date(f), DIM);
-    cell(1, &crate::i18n::tr_en_owned(&f.aircraft), Color32::WHITE);
+    match &f.case {
+        Some(c) => cell(1, &format!("NTSB {c} · {}", crate::i18n::tr_en_owned(&f.aircraft)), ACCENT),
+        None => cell(1, &crate::i18n::tr_en_owned(&f.aircraft), Color32::WHITE),
+    }
     cell(2, &place(&f.from), TEXT);
     cell(3, &place(&f.to), TEXT);
     cell(4, &profile::hhmm(f.air_time), Color32::WHITE);
@@ -71,11 +74,14 @@ fn flight_row(ui: &mut egui::Ui, f: &Flight, odd: bool) {
         }
         Outcome::Unfinished => cell(7, t!("log.unfinished"), FAINT),
     }
-    if let Some(l) = f.best_landing() {
-        resp.on_hover_text(l.summary());
-    } else {
-        resp.on_hover_text(t!("profile.row_tip", alt = format!("{:.0}", f.max_alt * 3.28084)));
-    }
+    let tip = match f.best_landing() {
+        Some(l) => l.summary(),
+        None => t!("profile.row_tip", alt = format!("{:.0}", f.max_alt * 3.28084)),
+    };
+    match &f.case {
+        Some(c) => resp.on_hover_text(format!("{}\n{tip}", t!("log.case", ntsb = c))),
+        None => resp.on_hover_text(tip),
+    };
 }
 
 /// the logbook's table: the heads and every flight, latest first.
