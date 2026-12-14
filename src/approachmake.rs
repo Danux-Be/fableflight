@@ -45,7 +45,7 @@ pub const DEFAULT_AIRCRAFT: &str = "c172";
 pub const NOTICE: &str = "For familiarisation only: not for navigation, and no substitute for current charts or instruction. The procedure comes from the FAA's coded instrument procedures (CIFP), which the FAA marks not for navigation; procedures change every 28 days.";
 
 /// The command's options, for `--help` and the errors.
-pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none] [--missed | --surprise [SEED] | --ending land|missed|surprise|maybe] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts] [--video-quality best|high|compact] [--video-narration brief|full|off] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
+pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none | --via \"NAME,LAT,LON,ALT_FT; ...\"] [--missed | --surprise [SEED] | --ending land|missed|surprise|maybe] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts] [--video-quality best|high|compact] [--video-narration brief|full|off] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
 
 /// The software renderer's pace measured here (llvmpipe under xvfb, 640x360 to 1280x720), s a frame.
 pub const SOFTWARE_PACE: (f64, f64) = (2.2, 3.5);
@@ -132,6 +132,15 @@ pub fn parse(v: &[String]) -> Result<Request, String> {
             "--transition" => {
                 let t = val(i, flag)?.trim().to_ascii_uppercase();
                 r.transition = Some(if t == "NONE" || t == "-" || t.is_empty() { None } else { Some(t) });
+            }
+            // `NAME,LAT,LON,ALT_FT; NAME,LAT,LON,ALT_FT`: the pilot's own waypoints, flown before the approach.
+            "--via" => {
+                let v = val(i, flag)?;
+                let t = format!("@{}", v.split(';').map(|w| w.split(',').map(str::trim).collect::<Vec<_>>().join("/")).collect::<Vec<_>>().join(";")).to_ascii_uppercase();
+                if crate::approachplan::own_route(&t).is_none() {
+                    return Err(format!("{flag}: expected \"NAME,LAT,LON,ALT_FT; NAME,LAT,LON,ALT_FT\" (names of letters and digits), got '{v}'"));
+                }
+                r.transition = Some(Some(t));
             }
             "--missed" => {
                 r.ending = Some(EndAsk::Missed);
@@ -326,6 +335,8 @@ pub fn plan(r: &Request, date: &str, taken: &dyn Fn(&Path) -> bool) -> Outcome {
         None => c.transition.clone(),
         Some(None) => None,
         Some(Some(t)) if sum.transitions.contains(t) => Some(t.clone()),
+        // the pilot's own waypoints up to the approach's first fix (--via).
+        Some(Some(t)) if crate::approachplan::is_own_route(t) && crate::approachplan::own_route(t).is_some() => Some(t.clone()),
         Some(Some(t)) => {
             let mut choices: Vec<Value> = vec![json!({"transition": null, "query": "--transition none"})];
             choices.extend(sum.transitions.iter().map(|x| json!({"transition": x, "query": format!("--transition {x}")})));

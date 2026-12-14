@@ -371,6 +371,11 @@ fn alt_msg(r: AltRule) -> Msg {
     }
 }
 
+/// "at or above 3000 ft", as text (for the video's standing panel).
+pub(crate) fn alt_text(r: AltRule) -> String {
+    alt_msg(r).text()
+}
+
 /// An altitude restriction, with a note when the plate does not print it.
 fn constraint_msg(a: &AltConstraint) -> Msg {
     if a.charted {

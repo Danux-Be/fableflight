@@ -2886,6 +2886,19 @@ pub(crate) mod tests {
         check_landing(&r);
     }
 
+    /// The pilot's own waypoints before the approach (`approachplan::own_route`): up the coast
+    /// past Redondo Beach, over Los Angeles International and round by Pasadena to DARTS.
+    #[test]
+    fn ksmo_rnav_21_c172_flies_own_waypoints_first() {
+        let via = "@TORRANCE/33.8000/-118.4050/4500;REDONDO/33.8390/-118.3920/4500;LAX/33.9425/-118.4081/4500;PASADENA/34.1355/-118.1718/4500;GLENDALE/34.1873/-118.2225/4500";
+        let r = fly(Case { apt: "KSMO", app: "R21", trans: Some(via), key: "c172", ending: Ending::Land, minimums: None, wind: None }, 3600.0);
+        show(&r);
+        let names: Vec<&str> = r.fl.plan.legs.iter().filter_map(|l| l.fix.as_deref()).take(7).collect();
+        assert_eq!(names, ["TORRANCE", "REDONDO", "LAX", "PASADENA", "GLENDALE", "DARTS", "MOVVE"]);
+        check_approach(&r, 0.15, 0.6);
+        check_landing(&r);
+    }
+
     #[test]
     fn ksfo_ils_28r_747_lands() {
         let r = fly(Case { apt: "KSFO", app: "I28R", trans: Some("ARCHI"), key: "b747", ending: Ending::Land, minimums: None, wind: Some((250.0, 12.0)) }, 3600.0);

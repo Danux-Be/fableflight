@@ -179,6 +179,82 @@ impl Talk {
     }
 }
 
+/// What a video without narration keeps up beside the coach's callout: what comes
+/// next, and what the pilot should have in mind here. From the flight's own state:
+/// the next fix and its restriction, the minimums, the trainer's speeds and
+/// configuration (`Schedule`), never a figure of its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Thoughts {
+    pub next: Option<String>,
+    pub think: Option<String>,
+}
+
+/// Height above the runway from which the approach should be stable, ft.
+const STABLE_FT: f64 = 1000.0;
+
+pub fn thoughts(plan: &crate::approachplan::ApproachPlan, s: &crate::approachfly::Schedule, p: &crate::approachfly::Progress, alt_ft: f64) -> Thoughts {
+    use crate::approachfly::{MinimumsKind, Phase};
+    use crate::i18n::tr;
+    let kt = |v: f64| format!("{:.0}", v);
+    let ft = |v: f64| format!("{:.0}", (v / 10.0).round() * 10.0);
+    let flaps = |notch: u8| format!("{:.0}", s.flap_deg.get(notch as usize).copied().unwrap_or(0.0));
+    let nm = |v: f64| format!("{:.1}", v.max(0.0));
+    // the next fix, with its restriction if that is the next one ahead.
+    let fix_line = || {
+        let (f, d) = (p.fix.as_ref()?, p.to_fix_nm?);
+        Some(match p.window.next.as_ref().filter(|n| &n.fix == f) {
+            Some(n) => t!("video.next_fix_alt", fix = f.as_str(), nm = nm(d), alt = crate::approachcoach::alt_text(n.rule)),
+            None => t!("video.next_fix", fix = f.as_str(), nm = nm(d)),
+        })
+    };
+    let kind = match p.minimums.kind {
+        MinimumsKind::Decision => tr("coach.da"),
+        MinimumsKind::Descent => tr("coach.mda"),
+    };
+    // (no distance: the flyer's measure along the procedure stops at the minimums)
+    let threshold = || match &plan.runway {
+        Some(r) => t!("video.next_runway", rwy = r.as_str()),
+        None => tr("video.next_airport").to_string(),
+    };
+    let above_rwy = plan.final_app.runway.as_ref().map(|r| alt_ft - r.elev_ft);
+    let (next, think) = match p.phase {
+        Phase::Inbound => (
+            fix_line(),
+            Some(if s.retractable_gear {
+                t!("video.think_inbound_gear", alt = ft(p.target_ft), kt = kt(p.target_kt), flaps = flaps(p.want_flaps), gear = tr(if p.want_gear { "video.gear_down" } else { "video.gear_up" }))
+            } else {
+                t!("video.think_inbound", alt = ft(p.target_ft), kt = kt(p.target_kt), flaps = flaps(p.want_flaps))
+            }),
+        ),
+        Phase::Final => {
+            let to_go = alt_ft - p.minimums.ft;
+            let think = if to_go <= 100.0 {
+                tr(if p.minimums.kind == MinimumsKind::Decision { "video.think_da" } else { "video.think_mda" }).to_string()
+            } else if above_rwy.is_some_and(|h| h <= STABLE_FT) {
+                t!("video.think_stable", kt = kt(s.final_kt), flaps = flaps(s.landing_flaps))
+            } else {
+                t!("video.think_final", kt = kt(s.final_kt))
+            };
+            (Some(t!("video.next_minimums", kind = kind, ft = kt(p.minimums.ft), to = ft(to_go.max(0.0)))), Some(think))
+        }
+        Phase::Landing => (Some(threshold()), Some(t!("video.think_landing", kt = kt(s.final_kt)))),
+        Phase::Rollout => (None, Some(tr("video.think_rollout").to_string())),
+        Phase::GoAround => (fix_line(), Some(t!("video.think_go_around", flaps = flaps(s.go_around_flaps), kt = kt(s.ga_kt)))),
+        Phase::Missed => (fix_line(), Some(t!("video.think_missed", kt = kt(s.climb_kt), alt = ft(p.target_ft)))),
+        Phase::Holding => (p.fix.as_ref().map(|f| t!("video.next_hold", fix = f.as_str())), Some(t!("video.think_hold", kt = kt(p.target_kt), alt = ft(p.target_ft)))),
+        Phase::Done => (None, None),
+    };
+    Thoughts { next, think }
+}
+
+/// How long a changed line's label stays lit, s of video.
+const PANEL_LIT_S: f64 = 2.5;
+
+/// What a NEXT line is about, without its running distance: its fix or its kind.
+fn next_subject(s: &str) -> &str {
+    s.split(|c: char| c.is_ascii_digit()).next().unwrap_or(s)
+}
+
 /// What is drawn over the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overlays {
@@ -1234,6 +1310,9 @@ pub(crate) struct Recorder {
     said: Vec<(f64, f64, String)>,
     busy_until: f64,
     voice_note: Option<String>,
+    /// the standing panel's NEXT and THINK lines as last drawn, and when each changed (s of video)
+    panel: (Option<String>, Option<String>),
+    panel_at: (f64, f64),
     /// the frame at which the flight ended
     ended_at: Option<u64>,
     missing: Vec<String>,
@@ -1246,7 +1325,7 @@ pub(crate) struct Recorder {
 impl Recorder {
     pub fn new(opts: Opts) -> Recorder {
         let parts = parts_dir(&opts.out);
-        Recorder { gate: TileGate::new(opts.tile_timeout_s), opts, stage: Stage::Waiting, frame: 0, hold: false, grab: false, parts, sink: None, wav: None, ffmpeg: None, encoder: None, clock: Vec::new(), started: std::time::Instant::now(), last_kept: None, kept_s: 0.0, last_progress: std::time::Instant::now(), said: Vec::new(), busy_until: 0.0, voice_note: None, ended_at: None, missing: Vec::new(), look: 0.0, shot: View::Cockpit, error: None }
+        Recorder { gate: TileGate::new(opts.tile_timeout_s), opts, stage: Stage::Waiting, frame: 0, hold: false, grab: false, parts, sink: None, wav: None, ffmpeg: None, encoder: None, clock: Vec::new(), started: std::time::Instant::now(), last_kept: None, kept_s: 0.0, last_progress: std::time::Instant::now(), said: Vec::new(), busy_until: 0.0, voice_note: None, panel: (None, None), panel_at: (f64::NEG_INFINITY, f64::NEG_INFINITY), ended_at: None, missing: Vec::new(), look: 0.0, shot: View::Cockpit, error: None }
     }
 
     /// Seconds of video so far.
@@ -1736,7 +1815,61 @@ impl crate::Game {
         };
         // the captions: the coach's card at the left, under the profile strip, clear of
         // the instrument panel and of the runway ahead.
-        if o.coach {
+        if o.coach && v.opts.talk == Talk::Off {
+            // no voice: a standing panel in the caption's place. NOW is the coach's last
+            // callout, kept up until the next; NEXT and THINK come from the flight itself
+            // (`thoughts`), so that there is always something to read where the voice was.
+            let p = ses.flyer.progress();
+            let th = thoughts(plan, &ses.flyer.schedule, &p, crate::approachcoach::aircraft_of(&self.plane).alt_ft);
+            let fresh = ses.coach.current().map(|(c, age)| (c.id, age));
+            let last = ses.coach.log().last().map(|s| &s.callout);
+            let sw = (screen.width() * 0.32).clamp(320.0, 480.0);
+            let top = if o.profile { 12.0 + (sw * 0.34).clamp(116.0, 150.0) + 26.0 } else { 12.0 };
+            let w = sw - 28.0;
+            // (a line that has just changed has its label lit for a moment)
+            let lit = |since: f64| if t - since < PANEL_LIT_S { menu::ACCENT } else { Color32::from_gray(150) };
+            let changed = (if th.next.as_deref().map(next_subject) != v.panel.0.as_deref().map(next_subject) { t } else { v.panel_at.0 }, if th.think != v.panel.1 { t } else { v.panel_at.1 });
+            if title_alpha(t) < 1.0 && (last.is_some() || th.next.is_some() || th.think.is_some()) {
+                egui::Area::new(egui::Id::unique("video_panel")).anchor(Align2::LEFT_TOP, [14.0, top]).interactable(false).show(ctx, |ui| {
+                    egui::Frame::new().fill(Color32::from_black_alpha(165)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+                        ui.set_width(w);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        let label = |ui: &mut egui::Ui, key: &str, col: Color32| {
+                            ui.label(RichText::new(tr(key)).font(menu::semibold(13.0)).color(col));
+                        };
+                        if let Some(c) = last {
+                            let is_fresh = fresh.is_some_and(|(id, _)| id == c.id);
+                            let col = match c.priority {
+                                crate::approachcoach::Priority::Urgent => menu::ACCENT,
+                                _ => Color32::WHITE,
+                            };
+                            label(ui, "video.panel_now", if is_fresh { menu::ACCENT } else { Color32::from_gray(150) });
+                            ui.add(egui::Label::new(RichText::new(c.text()).font(menu::medium(23.0)).color(col)).wrap());
+                            // (its reasons while it is new: afterwards the line alone)
+                            if is_fresh {
+                                for line in c.why_text() {
+                                    ui.add(egui::Label::new(RichText::new(line).font(menu::medium(16.0)).color(Color32::from_gray(205))).wrap());
+                                }
+                            }
+                            ui.add_space(7.0);
+                        }
+                        if let Some(n) = &th.next {
+                            label(ui, "video.panel_next", lit(changed.0));
+                            ui.add(egui::Label::new(RichText::new(n).font(menu::medium(19.0)).color(Color32::WHITE)).wrap());
+                            ui.add_space(7.0);
+                        }
+                        if let Some(k) = &th.think {
+                            label(ui, "video.panel_think", lit(changed.1));
+                            ui.add(egui::Label::new(RichText::new(k).font(menu::medium(19.0)).color(Color32::WHITE)).wrap());
+                        }
+                    });
+                });
+            }
+            if let Some(v) = self.video.as_mut() {
+                v.panel = (th.next, th.think);
+                v.panel_at = changed;
+            }
+        } else if o.coach {
             if let Some((c, age)) = ses.coach.current() {
                 let fade = (age / 0.3).clamp(0.0, 1.0) as f32;
                 // (the strip's own width and height: approachview.rs)
@@ -2409,5 +2542,41 @@ mod tests {
         assert_eq!(shown_command("ffmpeg", &["-i".into(), "a b.wav".into(), "x".into()]), "ffmpeg -i \"a b.wav\" x");
         let p = std::ffi::OsString::from("/nonexistent-a:/nonexistent-b");
         assert_eq!(find_in(&p, &["ffmpeg"]), None);
+    }
+
+    /// The standing panel of a video without narration: each phase has its next thing and
+    /// its thought, in the flight's own figures.
+    #[test]
+    fn the_silent_panel_says_what_is_next_and_what_to_think() {
+        use crate::approachfly::tests::{fly_with, Case};
+        use crate::approachfly::{Ending, Phase};
+        let r = fly_with(Case { apt: "KOCF", app: "I36", trans: Some("CUSAB"), key: "c172", ending: Ending::Land, minimums: None, wind: None }, 3600.0, |_, _| {});
+        let (plan, s) = (&r.fl.plan, &r.fl.schedule);
+        let mut p = r.fl.progress();
+        let faf = plan.legs.iter().position(|l| l.fix.as_deref() == Some("FIBUS")).unwrap();
+        // inbound to the final approach fix: the fix, its distance and its altitude; the height, speed and configuration to hold.
+        (p.phase, p.leg, p.fix, p.to_fix_nm, p.target_ft, p.target_kt, p.want_flaps, p.want_gear) = (Phase::Inbound, faf, Some("FIBUS".into()), Some(2.14), 1700.0, 85.0, 1, true);
+        p.along_nm = plan.fix_along_nm(faf).unwrap() - 2.14;
+        p.window = plan.window(p.along_nm);
+        let t = thoughts(plan, s, &p, 1700.0);
+        assert!(t.next.as_deref().is_some_and(|n| n.starts_with("FIBUS in 2.1 nm, at")), "{t:?}");
+        assert_eq!(t.think.as_deref(), Some("Hold 1700 ft and 85 kt. Flaps 10°, gear down."));
+        // on the final, high: the minimums and what is left to them; then the stable check; then the decision.
+        p.phase = Phase::Final;
+        let (da, kt) = (p.minimums.ft, s.final_kt);
+        let t = thoughts(plan, s, &p, 1500.0);
+        assert_eq!(t.next, Some(format!("DA {da:.0} ft: {:.0} ft to go", ((1500.0 - da) / 10.0).round() * 10.0)));
+        assert_eq!(t.think, Some(format!("On the path at {kt:.0} kt. Be stable by 1,000 ft above the runway.")));
+        assert!(thoughts(plan, s, &p, 700.0).think.unwrap().starts_with("Stable?"));
+        assert!(thoughts(plan, s, &p, da + 60.0).think.unwrap().starts_with("At minimums"));
+        // visual, the roll, and the end.
+        p.phase = Phase::Landing;
+        assert!(thoughts(plan, s, &p, 150.0).next.unwrap().starts_with("Touch down on runway 36"));
+        p.phase = Phase::Rollout;
+        assert_eq!(thoughts(plan, s, &p, 80.0), Thoughts { next: None, think: Some("Keep straight on the centreline. Brake gently.".into()) });
+        p.phase = Phase::Done;
+        assert_eq!(thoughts(plan, s, &p, 80.0), Thoughts::default());
+        // (the running distance does not count as a change of subject)
+        assert_eq!(next_subject("FIBUS in 2.1 nm, at 1700 ft"), next_subject("FIBUS in 1.9 nm, at 1700 ft"));
     }
 }
