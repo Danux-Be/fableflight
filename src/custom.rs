@@ -29,7 +29,7 @@ pub struct Def {
     pub author: String,
     #[serde(default)]
     pub license: String,
-    /// the built-in type it is built on (`c172`, `dr400`, `747`, `g650`, `fa18`, `f4`, `f22`, `concorde`, `sr71`)
+    /// the built-in type it is built on (`c172`, `dr400`, `pa28`, `747`, `g650`, `fa18`, `f4`, `f22`, `concorde`, `sr71`)
     pub body: String,
     #[serde(default)]
     pub model: Option<String>,

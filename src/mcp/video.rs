@@ -73,7 +73,7 @@ impl VideoTool {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "minLength": 1, "description": "A city, an airport (ICAO, IATA or name) and optionally the runway or approach: \"Monterey\", \"KSFO 28R\", \"San Francisco, runway 28R\", \"KMRY RNAV 28L\", \"ILS 28R at SFO\", \"KSFO I28R\"." },
-                    "aircraft": { "type": "string", "description": "Aircraft key (c172 the default: the Cessna 172RG; also bonanza, dr400, g650, a320, 747 ...)." },
+                    "aircraft": { "type": "string", "description": "Aircraft key (c172 the default: the Cessna 172RG; also bonanza, pa28, dr400, g650, a320, 747 ...)." },
                     "transition": { "type": "string", "description": "The approach's transition (an initial approach fix's name), or \"none\" to start at the intermediate fix. Default: the first published one." },
                     "ending": { "type": "string", "enum": ["land", "missed", "surprise", "maybe"], "default": "land", "description": "Land; fly the published missed approach to its end (once round its hold where it has one); or let the trainer decide (a surprise go-around at minimums; \"maybe\" is the same, the game's own name for it)." },
                     "surprise_seed": { "type": "integer", "minimum": 0, "description": "With ending surprise: the seed, so the same seed decides the same way." },
