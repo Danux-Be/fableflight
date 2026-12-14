@@ -156,6 +156,8 @@ pub enum Talk {
     Brief,
     /// Each callout and its reasons.
     Full,
+    /// Nothing said: the captions and the subtitles carry the coach, over the aircraft's own sound.
+    Off,
 }
 
 impl Talk {
@@ -163,6 +165,7 @@ impl Talk {
         match s.trim().to_ascii_lowercase().as_str() {
             "brief" | "short" | "callouts" => Some(Talk::Brief),
             "full" | "all" | "long" => Some(Talk::Full),
+            "off" | "none" | "silent" | "mute" => Some(Talk::Off),
             _ => None,
         }
     }
@@ -171,6 +174,7 @@ impl Talk {
         match self {
             Talk::Brief => "brief",
             Talk::Full => "full",
+            Talk::Off => "off",
         }
     }
 }
@@ -1559,6 +1563,10 @@ impl crate::Game {
     pub(crate) fn video_speak(&mut self, c: &crate::approachcoach::Callout) {
         use crate::atc::tts::{Tts, COACH_VOICE};
         let Some(v) = self.video.as_mut() else { return };
+        // (asked for silent: nothing is missing, so no note)
+        if v.opts.talk == Talk::Off {
+            return;
+        }
         if crate::i18n::locale() != "en" {
             v.voice_note.get_or_insert_with(|| "the coach's voice speaks English only: with captions in another language the narration is left silent".into());
             return;
@@ -2387,6 +2395,7 @@ mod tests {
         assert!(has(&Encoder::X264.args(1920, 1080, 30, Picture::Compact), "-crf", "25") && has(&Encoder::OpenH264.args(1920, 1080, 30, Picture::High), "-b:v", "6221k"));
         assert_eq!((Picture::parse("Small"), Picture::parse("best"), Picture::parse("4k"), Picture::default().arg()), (Some(Picture::Compact), Some(Picture::Best), None, "high"));
         assert_eq!((Talk::parse("Full"), Talk::parse("callouts"), Talk::parse("quiet"), Talk::default().arg()), (Some(Talk::Full), Some(Talk::Brief), None, "brief"));
+        assert_eq!((Talk::parse("off"), Talk::parse("None"), Talk::Off.arg()), (Some(Talk::Off), Some(Talk::Off), "off"));
         let m = mux_args(&MuxIn { video: Path::new("/t/v.mp4"), audio: Some(Path::new("/t/a.wav")), subs: Some(Path::new("/t/s.srt")), meta: Path::new("/t/m.txt"), images: None, enc: Encoder::X264, size: (1280, 720), picture: Picture::High }, Path::new("/o/K S.mp4"));
         assert!(has(&m, "-map", "1:a:0") && has(&m, "-map", "2:s:0") && has(&m, "-map_chapters", "3") && has(&m, "-c:v", "copy") && has(&m, "-c:s", "mov_text") && has(&m, "-movflags", "+faststart"));
         let fi = m.iter().position(|x| x == "ffmetadata").unwrap();

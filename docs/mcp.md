@@ -167,7 +167,7 @@ Options: `--dry-run`, `--aircraft KEY`, `--transition NAME|none`, `--missed`,
 `--surprise [SEED]`, `--ending land|missed|surprise|maybe`, `--minimums FT`,
 `--from faf|start|SECS`, `--time HOUR`, `--weather
 clear|fair|hazy|overcast|windy|storm`, `--video-size`, `--video-fps`,
-`--video-overlays`, `--video-view`, `--video-quality best|high|compact`, `--video-narration brief|full`,
+`--video-overlays`, `--video-view`, `--video-quality best|high|compact`, `--video-narration brief|full|off`,
 `--video-max-seconds`,
 `--video-tile-timeout`, `--video-head-motion`, `--graphics`, `--ffmpeg PATH`,
 `--out FOLDER_OR_FILE.mp4`, `--offline`, `--lang CODE`.

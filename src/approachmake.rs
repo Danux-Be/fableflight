@@ -45,7 +45,7 @@ pub const DEFAULT_AIRCRAFT: &str = "c172";
 pub const NOTICE: &str = "For familiarisation only: not for navigation, and no substitute for current charts or instruction. The procedure comes from the FAA's coded instrument procedures (CIFP), which the FAA marks not for navigation; procedures change every 28 days.";
 
 /// The command's options, for `--help` and the errors.
-pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none] [--missed | --surprise [SEED] | --ending land|missed|surprise|maybe] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts] [--video-quality best|high|compact] [--video-narration brief|full] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
+pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none] [--missed | --surprise [SEED] | --ending land|missed|surprise|maybe] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts] [--video-quality best|high|compact] [--video-narration brief|full|off] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
 
 /// The software renderer's pace measured here (llvmpipe under xvfb, 640x360 to 1280x720), s a frame.
 pub const SOFTWARE_PACE: (f64, f64) = (2.2, 3.5);
@@ -171,7 +171,7 @@ pub fn parse(v: &[String]) -> Result<Request, String> {
             }
             "--video-narration" => {
                 let s = val(i, flag)?;
-                r.talk = Some(crate::approachvideo::Talk::parse(&s).ok_or_else(|| format!("{flag}: expected brief or full, got '{s}'"))?);
+                r.talk = Some(crate::approachvideo::Talk::parse(&s).ok_or_else(|| format!("{flag}: expected brief, full or off, got '{s}'"))?);
             }
             "--video-max-seconds" => r.max_seconds = Some(num(i, flag)?.max(0.1)),
             "--video-tile-timeout" => r.tile_timeout_s = Some(num(i, flag)?.clamp(0.0, 600.0)),
