@@ -1538,7 +1538,9 @@ impl Game {
         let turn = 1 + (self.frame % 2) as usize;
         for i in 1..3 {
             let (vp, at) = self.casc_keep[i - 1];
-            if i != turn && self.casc_ok & (1 << i) != 0 && (cam - at).length() < 300.0 {
+            // (Never in a 360° video's view: the last frame was another view,
+            // and its map, fitted to that view, made shadows jump between them.)
+            if i != turn && face_view.is_none() && self.casc_ok & (1 << i) != 0 && (cam - at).length() < 300.0 {
                 casc_vp[i] = (Mat4::from_cols_array_2d(&vp) * Mat4::from_translation((cam - at).as_vec3())).to_cols_array_2d();
                 casc_skip |= 1 << i;
             } else if shadow_on {

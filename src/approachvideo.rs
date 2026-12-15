@@ -1027,7 +1027,11 @@ impl Encoder {
         let crf = q.crf().to_string();
         let mut a: Vec<String> = vec!["-c:v".into(), self.name().into()];
         match self {
-            Encoder::X264 => a.extend(["-preset", "medium", "-crf", crf.as_str(), "-tune", "film", "-profile:v", "high"].map(String::from)),
+            // Intra refresh: a keyframe every two seconds re-coded the still
+            // cockpit's shadows all at once, and they jumped at each (ten times
+            // the usual frame-to-frame change, even at CRF 8); refreshed as a
+            // sweep over the same two seconds they do not.
+            Encoder::X264 => a.extend(["-preset", "medium", "-crf", crf.as_str(), "-tune", "film", "-profile:v", "high", "-x264-params", "intra-refresh=1"].map(String::from)),
             _ => a.extend(["-b:v".to_string(), format!("{kbps}k"), "-maxrate".into(), format!("{}k", kbps * 3 / 2), "-bufsize".into(), format!("{}k", kbps * 2)]),
         }
         a.extend(["-g".to_string(), (fps * 2).to_string()]);
