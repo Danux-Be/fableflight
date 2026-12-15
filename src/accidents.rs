@@ -769,7 +769,6 @@ pub struct Video {
 }
 
 impl Video {
-    #[allow(dead_code)] // (the video debriefs come in the next commit)
     pub fn url(&self) -> String {
         format!("https://www.youtube.com/watch?v={}", self.id)
     }
@@ -800,7 +799,6 @@ pub struct Db {
     pub recs: Vec<Rec>,
     /// the same records, packed for the globe
     pub pts: Vec<Pt>,
-    #[allow(dead_code)] // (the video debriefs come in the next commit)
     pub videos: Vec<Video>,
     by_ntsb: HashMap<&'static str, u32>,
     grid: HashMap<(i16, i16), Vec<u32>>,
@@ -1007,7 +1005,6 @@ impl Db {
     }
 
     /// The video debriefs of a record.
-    #[allow(dead_code)] // (the video debriefs come in the next commit)
     pub fn videos_of(&self, i: u32) -> Vec<&Video> {
         let r = &self.recs[i as usize];
         self.videos.iter().filter(|v| v.ntsb == r.ntsb).collect()
@@ -1357,6 +1354,32 @@ mod tests {
     /// The bundled data, checked against values read straight out of the
     /// NTSB's Access files (avall.mdb and Pre2008.mdb, November 2026) with mdb-export.
     #[test]
+    fn the_video_table() {
+        // Every row of assets/accident_videos.tsv: a case in the data, a
+        // YouTube id, one of the two channels, no row twice; and every row
+        // joins its record (none is dropped as unknown).
+        let rows: Vec<Vec<&str>> = include_str!("../assets/accident_videos.tsv").lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| l.split('\t').collect()).collect();
+        assert_eq!(rows.len(), 216);
+        let mut seen = std::collections::HashSet::new();
+        for r in &rows {
+            assert_eq!(r.len(), 4, "{r:?}");
+            assert!(r[1].len() == 11 && r[1].chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "{r:?}");
+            assert!(matches!(r[2], "Pilot Debrief" | "blancolirio"), "{r:?}");
+            assert!(seen.insert((r[0], r[1])), "twice: {r:?}");
+        }
+        let db = Db::get();
+        assert_eq!(db.videos.len(), rows.len());
+        let cases: std::collections::HashSet<&str> = rows.iter().map(|r| r[0]).collect();
+        assert_eq!(cases.len(), 195);
+        for c in &cases {
+            let i = db.find(c).unwrap_or_else(|| panic!("{c} is not in the data"));
+            assert!(db.recs[i as usize].video.is_some());
+            assert!(db.videos_of(i).iter().all(|v| v.url().starts_with("https://www.youtube.com/watch?v=")));
+        }
+        assert_eq!(db.recs.iter().filter(|r| r.video.is_some()).count(), cases.len());
+    }
+
+    #[test]
     fn the_bundled_database() {
         let db = Db::get();
         assert!(db.recs.len() > 90_000, "{} records", db.recs.len());
@@ -1398,6 +1421,12 @@ mod tests {
         assert!(t.cause.is_empty());
         assert!(t.defining.starts_with("IN FLIGHT COLLISION WITH OBJECT"));
         assert!(t.findings[0].iter().any(|(c, s)| *c == 'F' && s.contains("WIRE,STATIC")), "{:?}", t.findings);
+        // The video table (assets/accident_videos.tsv) is read and joined to its records.
+        assert!(db.videos.len() >= 200, "{} videos", db.videos.len());
+        let i = db.find("ERA13FA088").unwrap();
+        assert!(db.recs[i as usize].video.is_some());
+        assert_eq!(db.videos_of(i)[0].channel, "Pilot Debrief");
+        assert_eq!(db.filter(&Filter { video_only: true, ..Default::default() }).len(), db.recs.iter().filter(|r| r.video.is_some()).count());
         // Filtering all of it is quick enough to do every frame a slider moves.
         let t0 = std::time::Instant::now();
         let f = Filter { text: "cessna 172".into(), fatal_only: true, ..Default::default() };

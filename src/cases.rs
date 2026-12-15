@@ -288,7 +288,8 @@ impl Cases {
         let narrow = screen.width() < 1200.0;
         let (lw, rw) = if narrow { (262.0, 300.0) } else { (300.0, 360.0) };
         let tl_h = 86.0;
-        let max_h = screen.height() - tl_h - 54.0;
+        // (the side panels end above the timeline)
+        let max_h = screen.height() - tl_h - 76.0;
         self.set();
         let db = Db::get();
         // ---- filters
@@ -698,7 +699,7 @@ pub fn card(ui: &mut Ui, i: u32, max_h: f32) -> Option<Act> {
         ui.label(RichText::new(if r.incident { t!("cases.incident") } else { t!("cases.accident") }).size(12.0).color(DIM));
     });
     let tx = db.text(i);
-    let buttons_h = 150.0;
+    let buttons_h = 150.0 + 40.0 * db.videos_of(i).len() as f32;
     egui::ScrollArea::vertical().id_salt(("card", i)).max_height((max_h - 85.0 - buttons_h).max(100.0)).show(ui, |ui| {
         // ---- the record
         paper(ui, t!("cases.pc_title"), |ui| {
@@ -776,6 +777,7 @@ pub fn card(ui: &mut Ui, i: u32, max_h: f32) -> Option<Act> {
     if fly.clicked() {
         act = Some(Act::Brief(i));
     }
+    video_buttons(ui, i);
     if menu::wide_button(ui, t!("cases.read_report"), padui::Hint::Text(t!("cases.opens_browser")), false, true).on_hover_text(accidents::report_url(r.ntsb)).clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(accidents::report_url(r.ntsb)));
     }
@@ -785,6 +787,18 @@ pub fn card(ui: &mut Ui, i: u32, max_h: f32) -> Option<Act> {
         ui.hyperlink_to(RichText::new("CAROL").size(10.5), accidents::CAROL);
     });
     act
+}
+
+/// "Watch the debrief — <channel>" for each video matched to the record
+/// (assets/accident_videos.tsv): it opens YouTube in the browser. Only the
+/// channel is named here; the game shows nothing of the video itself (several
+/// titles name the people who died).
+fn video_buttons(ui: &mut Ui, i: u32) {
+    for v in Db::get().videos_of(i) {
+        if menu::wide_button(ui, &t!("cases.watch", channel = v.channel), padui::Hint::Text("YouTube"), false, true).on_hover_text(v.url()).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(v.url()));
+        }
+    }
 }
 
 /// The findings, aircraft by aircraft: C cause, F factor; before 2008 under
@@ -952,7 +966,7 @@ pub fn debrief(ctx: &egui::Context, f: &recon::Flight, crashed: bool) -> Option<
             ui.label(RichText::new(format!("{} · {} · {}", r.aircraft(), r.place(), r.date_str())).font(menu::bold(18.0)).color(Color32::WHITE));
             ui.label(RichText::new(format!("NTSB {}", r.ntsb)).monospace().size(12.5).color(DIM));
             ui.add_space(6.0);
-            egui::ScrollArea::vertical().id_salt("debrief_scroll").max_height((screen.height() - 220.0).max(150.0)).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("debrief_scroll").max_height((screen.height() - 270.0 - 40.0 * db.videos_of(i).len() as f32).max(120.0)).show(ui, |ui| {
                 paper(ui, t!("recon.debrief.found"), |ui| {
                     if !tx.cause.is_empty() {
                         ui.label(RichText::new(t!("recon.debrief.probable_cause")).size(11.0).strong().color(INK));
@@ -982,7 +996,7 @@ pub fn debrief(ctx: &egui::Context, f: &recon::Flight, crashed: bool) -> Option<
                         };
                         let outcome = f.outcome.as_ref().map(|o| o.text()).unwrap_or_else(|| if crashed { t!("recon.out.crashed").to_string() } else { t!("recon.debrief.in_flight").to_string() });
                         row(ui, t!("recon.debrief.outcome"), outcome);
-                        row(ui, t!("recon.debrief.time"), crate::profile::hhmm(f.t));
+                        row(ui, t!("recon.debrief.time"), if f.t < 3600.0 { t!("recon.debrief.min_s", m = (f.t / 60.0) as u32, s = format!("{:02}", (f.t % 60.0) as u32)) } else { crate::profile::hhmm(f.t) });
                         let near = if f.closest.is_finite() {
                             let nm = format!("{:.1}", f.closest / 1852.0).replace('.', i18n::lang().text("number.decimal_point"));
                             let m = n(f.closest.round() as usize);
@@ -1001,21 +1015,23 @@ pub fn debrief(ctx: &egui::Context, f: &recon::Flight, crashed: bool) -> Option<
                 });
             });
             ui.add_space(8.0);
+            video_buttons(ui, i);
             if menu::wide_button(ui, t!("cases.read_report"), padui::Hint::Text(t!("cases.opens_browser")), false, true).clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(accidents::report_url(r.ntsb)));
             }
-            ui.columns(3, |c| {
+            ui.columns(2, |c| {
                 if menu::wide_button(&mut c[0], t!("recon.debrief.again"), padui::Hint::None, false, true).clicked() {
                     act = Some(Act::Fly(i));
                 }
                 if menu::wide_button(&mut c[1], t!("recon.debrief.globe"), padui::Hint::None, false, true).clicked() {
                     act = Some(Act::ToGlobe);
                 }
-                let go_on = if crashed { t!("recon.debrief.close") } else { t!("recon.debrief.keep_flying") };
-                if menu::wide_button(&mut c[2], go_on, padui::Hint::of("Enter", "B"), true, true).clicked() {
-                    act = Some(Act::KeepFlying);
-                }
             });
+            // (a row of its own: the primary button's big letters need the width, in French too)
+            let go_on = if crashed { t!("recon.debrief.close") } else { t!("recon.debrief.keep_flying") };
+            if menu::wide_button(ui, go_on, padui::Hint::of("Enter", "B"), true, true).clicked() {
+                act = Some(Act::KeepFlying);
+            }
         });
     });
     act
