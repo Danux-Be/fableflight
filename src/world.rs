@@ -314,6 +314,8 @@ pub struct World {
     /// frame build_k last went down.
     build_t: u64,
     pub spare_builds: usize,
+    /// drawing a 360° video's six views (`set_all_round`)
+    all_round: bool,
     /// building tiles made (or waiting to go to the GPU) at once
     pub max_build_jobs: usize,
     /// graphics settings: how far out trees are drawn (m), and the factor on
@@ -362,7 +364,7 @@ impl Frustum {
 impl World {
     pub fn new(loader: Loader, max_zoom: u8) -> Self {
         let photo = Some(Box::new(crate::tiles3d::Photo::new(loader.src.google.clone(), Some(loader.src.clone()))));
-        Self { photo, flat: None, flat_surface: crate::gear::Surface::Asphalt, hide_bridge: None, loader, tiles: HashMap::default(), builds: HashMap::default(), frame: 0, in_flight: 0, max_zoom, lod_k: 0.62, reach_k: 1.0, city_k: 1.0, tile_cap: 700, mem_cap: None, build_retry: HashMap::default(), mem_k: 1.0, mem_t: 0, build_budget: u64::MAX, build_k: 1.0, build_t: 0, spare_builds: 12, max_build_jobs: 12, tree_far: 3200.0, tree_imp_k: 1.0, cars: (1.0, 2200.0, 1100.0), buildings_on: true, draw: Vec::new(), draw_shore: Vec::new(), draw_b: Vec::new(), wanted: Vec::new(), in_view: Vec::new(), frustum: None, craters: Vec::new(), tree_dims: Vec::new(), tick: 0, stats: (0, 0, 0), last_update: None, uploads: VecDeque::new(), fields: HashMap::default(), ocean: crate::ocean::Ocean::new() }
+        Self { photo, flat: None, flat_surface: crate::gear::Surface::Asphalt, hide_bridge: None, loader, tiles: HashMap::default(), builds: HashMap::default(), frame: 0, in_flight: 0, max_zoom, lod_k: 0.62, reach_k: 1.0, city_k: 1.0, tile_cap: 700, mem_cap: None, build_retry: HashMap::default(), mem_k: 1.0, mem_t: 0, build_budget: u64::MAX, build_k: 1.0, build_t: 0, spare_builds: 12, all_round: false, max_build_jobs: 12, tree_far: 3200.0, tree_imp_k: 1.0, cars: (1.0, 2200.0, 1100.0), buildings_on: true, draw: Vec::new(), draw_shore: Vec::new(), draw_b: Vec::new(), wanted: Vec::new(), in_view: Vec::new(), frustum: None, craters: Vec::new(), tree_dims: Vec::new(), tick: 0, stats: (0, 0, 0), last_update: None, uploads: VecDeque::new(), fields: HashMap::default(), ocean: crate::ocean::Ocean::new() }
     }
 
     /// Tiles wanted but not yet asked for (at most 28 are on their way at once).
@@ -594,6 +596,16 @@ impl World {
     /// is not there for the physics either).
     fn hidden(&self, lat: f64, lon: f64) -> bool {
         self.photo.as_deref().is_some_and(|p| p.hides(lat, lon))
+    }
+
+    /// A 360° video's six views on or off: each is a frame here and looks
+    /// another way, so what one view drew is kept for the others
+    /// (tiles3d.rs `Photo::set_all_round`).
+    pub fn set_all_round(&mut self, on: bool) {
+        self.all_round = on;
+        if let Some(p) = self.photo.as_deref_mut() {
+            p.set_all_round(on);
+        }
     }
 
     /// Streams the 3D tiles for this frame (see tiles3d.rs for the arguments).
@@ -1391,9 +1403,12 @@ impl World {
             // Of the building tiles left behind (out of reach this frame),
             // only the most recent few stay, for turning back.
             let mut behind: Vec<(u64, TileId)> = self.builds.iter().filter_map(|(id, s)| match s { BSlot::Ready(b) if b.last_used != f => Some((b.last_used, *id)), _ => None }).collect();
-            if behind.len() > self.spare_builds {
+            // (In a 360° video's views every tile is behind in most of them:
+            // all stay that a view of the last two seconds drew.)
+            let spare = if self.all_round { behind.iter().filter(|b| b.0 + 120 >= f).count().max(self.spare_builds) } else { self.spare_builds };
+            if behind.len() > spare {
                 behind.sort_unstable_by_key(|b| b.0);
-                for (_, id) in &behind[..behind.len() - self.spare_builds] {
+                for (_, id) in &behind[..behind.len() - spare] {
                     self.builds.remove(id);
                 }
             }

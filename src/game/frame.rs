@@ -1344,6 +1344,7 @@ impl Game {
         let vp_jit = Mat4::from_translation(jitter.extend(0.0)) * vp;
         let frustum = world::Frustum::new(DMat4::from_cols_array(&vp.to_cols_array().map(|v| v as f64)));
         crate::gputime::cpu("weather.lightning+rain");
+        self.world.set_all_round(face_view.is_some());
         self.world.update(&self.r, cam, &frustum);
         crate::gputime::cpu("world.stream_terrain+buildings");
         let focus_abs = if in_menu { cam } else if self.crashed { self.crash.as_ref().unwrap().site } else { self.plane.pos };
