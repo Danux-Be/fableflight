@@ -2283,7 +2283,9 @@ struct ClsOut {
   let sd = sqrt(max(m2 / n - mean * mean, vec4f(0.0)));
   let lo = max(mn, mean - sd * 1.6);
   let hi = min(mx, mean + sd * 1.6);
-  if (G.cam_delta.w < 0.5) { return cur; }
+  // No history: a 360° video's view (vol_n.w, video360.rs) takes the
+  // neighbourhood's mean for the frames it cannot average; a cut keeps its march.
+  if (G.cam_delta.w < 0.5) { return select(cur, mean, G.vol_n.w > 0.5); }
   // Reproject through the distance of the cloud this pixel sees.
   var dist = cd.x * 1000.0;
   if (dist <= 0.0) { dist = 60000.0; }

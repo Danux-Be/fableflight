@@ -74,6 +74,14 @@ impl Game {
 
     /// Tell the sound what the aircraft and the camera are doing.
     pub(crate) fn update_audio(&mut self, cam: DVec3, fire: f32, in_menu: bool, c: &Controls, dt: f64, scrape: f32) {
+        // A video's frame drawn again with time held still (a 360° video's
+        // views after the first): the sound keeps what it was told at the moment's
+        // first view. Told again here, with no time passing, it would go quiet as
+        // in a pause, and the frame's sound is taken after its last view: a 360°
+        // video came out silent.
+        if self.video_still() {
+            return;
+        }
         self.warn = if dt > 0.0 { self.warnings() } else { audio::Warn::default() };
         let live = !self.crashed && !in_menu && dt > 0.0;
         if live {
