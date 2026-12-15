@@ -810,7 +810,12 @@ pub struct Start {
 /// The minimums a plan is flown to: the pilot's DA or MDA (feet MSL, from the
 /// plate) if entered, else [`TRAINER_DEFAULT_FT`] above the threshold, labelled so.
 pub fn minimums_for(plan: &ApproachPlan, entered_ft: Option<f64>) -> Minimums {
-    let thr_ft = plan.final_app.runway.as_ref().map(|r| r.elev_ft);
+    // (no runway, a circling approach: above the airport, not above the sea. Catalina's
+    // VOR/DME-B, to a field at 1602 ft, had a default MDA of 200 ft.)
+    let thr_ft = plan.final_app.runway.as_ref().map(|r| r.elev_ft).or_else(|| {
+        let db = crate::airports::Db::get();
+        db.find(&plan.airport).map(|i| db.apts[i as usize].elev as f64 / FT)
+    });
     let kind = if plan.vertical != VerticalGuidance::None { MinimumsKind::Decision } else { MinimumsKind::Descent };
     match entered_ft {
         Some(ft) => Minimums { ft, kind, source: MinimumsSource::Entered },
@@ -2597,6 +2602,17 @@ pub(crate) mod tests {
 
     fn fly(c: Case, secs: f64) -> Run {
         fly_with(c, secs, |_, _| {})
+    }
+
+    /// A circling approach has no runway to measure the default minimums from: they stand
+    /// above the airport. Catalina (1602 ft) is the case that showed an MDA of 200 ft.
+    #[test]
+    fn circling_default_minimums_stand_above_the_airport() {
+        let plan = approachplan::build_with("KAVX", "VDM-B", None, Options::default()).unwrap();
+        assert!(plan.final_app.runway.is_none(), "a circling approach names no runway");
+        let m = minimums_for(&plan, None);
+        assert!((m.ft - (1602.0 + TRAINER_DEFAULT_FT)).abs() < 15.0, "default MDA {:.0} ft", m.ft);
+        assert_eq!(minimums_for(&plan, Some(2260.0)).ft, 2260.0, "an entered MDA is kept");
     }
 
     /// A flight, with a look at it every tenth of a second (for the coach).
