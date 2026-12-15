@@ -282,6 +282,11 @@ fn handling_of_a_robin_dr400() {
 }
 
 #[test]
+fn handling_of_an_archer() {
+    check("PA-28-181 at 120 kt, 1500 m", &crate::aircraft::pa28::SPEC, 1500.0, 62.0, "light-aircraft values as the C172's; no measured roll rate was found for the type");
+}
+
+#[test]
 fn handling_of_a_bonanza() {
     check("A36 at 150 kt, 1800 m", &crate::aircraft::bonanza::SPEC, 1800.0, 77.0, "light-aircraft values as the C172's; firmer in pitch, crisp in roll");
 }
@@ -531,10 +536,11 @@ fn every_aircraft_is_statically_stable_and_damped() {
     // The signs a flyable airframe needs at a typical flight point, from
     // the strip model's own force and moment differences: pitch and weather-
     // cock stability, dihedral effect, and damping in pitch, roll and yaw.
-    use crate::aircraft::{a320, a350, a380, b747, bonanza, c130, c172, concorde, dr400, f22, f4, fa18, g650, sr71};
+    use crate::aircraft::{a320, a350, a380, b747, bonanza, c130, c172, concorde, dr400, f22, f4, fa18, g650, pa28, sr71};
     let h = 10668.0;
-    let points: [(&'static Spec, f64, f64); 14] = [
+    let points: [(&'static Spec, f64, f64); 15] = [
         (&c172::SPEC, 1500.0, 55.0),
+        (&pa28::SPEC, 1500.0, 62.0),
         (&bonanza::SPEC, 1800.0, 77.0),
         (&c130::SPEC, 6100.0, 144.0),
         (&dr400::SPEC, 1500.0, 60.0),

@@ -14,6 +14,11 @@ impl Game {
         let (mut g, card) = self.gauges.readings(p);
         // (The navigation lights, beacon and strobes run off the bus.)
         let (lit, pw) = if p.sys.powered() { (1000.0, 1.0) } else { (0.0, 0.0) };
+        // (The Archer's NAV LIGHT and STROB LIGHT rockers switch its own:
+        // `Plane::switches`; and its landing lights have a switch too.)
+        let archer = p.spec.id == 17;
+        let lit = if archer && p.switches & 2 == 0 { 0.0 } else { lit };
+        let strobe = if archer && p.switches & 4 == 0 { 0.0 } else { strobe };
         g[0][1] += self.radios.alt_error_ft(self.wx.qnh) as f32;
         if matches!(p.spec.id, 9 | 12 | 13 | 15) && p.sys.powered() {
             // The G650's (and the A350's, the A320's and the A380's) attitude and heading come from its inertial reference
@@ -89,7 +94,7 @@ impl Game {
             g[2],
             g[3],
             [g[4][0], local as f32, p.gear as f32, p.flap_deg() as f32],
-            [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 10) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
+            [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 10 | 17) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
         ]
     }
 
@@ -323,6 +328,15 @@ impl Game {
         if p.spec.id == 15 {
             // (The A380's VLS and flap lever / slats, in slots only the piston gauges read.)
             aircraft::a380::deck::globals(p, &mut data);
+        }
+        if p.spec.id == 17 {
+            // The Archer's fuel pressure gauge (psi): the engine-driven pump
+            // while the engine turns, the electric one with FUEL PUMP on and
+            // the bus alive (nominal figures: the handbook gives only the
+            // gauge's 0.5 to 8 psi green arc).
+            let pump = p.switches & 1 != 0 && p.sys.powered();
+            let none = p.fuel <= 0.0 || p.fuel_selector == plane::FuelSelector::Off;
+            data[12][0] = if none { 0.0 } else if p.running { if pump { 5.5 } else { 4.5 } } else if pump { 4.0 } else { 0.0 };
         }
         data
     }

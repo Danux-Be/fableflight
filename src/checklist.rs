@@ -233,6 +233,67 @@ static PISTON_FIXED: &[List] = &[
     ] },
 ];
 
+/// The Piper Archer III (PA-28-181 handbook, section 4, shortened to what
+/// the simulator has): overhead switches, the fuel pump for take-off and
+/// landing, the left magneto alone for the start.
+static PISTON_PA28: &[List] = &[
+    List { name: "Before starting engine", items: &[
+        i("Preflight inspection", "COMPLETE", Is::Hand),
+        i("Seat belts and harnesses", "FASTENED", Is::Hand),
+        i("Parking brake", "SET", Is::ParkingBrake(true)),
+        i("Carburettor heat", "OFF", Is::CarbHeat(false)),
+        i("Fuel selector", "DESIRED TANK", Is::FuelOn),
+    ] },
+    List { name: "Starting engine", items: &[
+        i("Throttle", "OPEN 1/4 INCH", Is::Hand),
+        i("Battery master", "ON", Is::Master(true)),
+        i("Fuel pump", "ON", Is::Hand),
+        i("Left magneto", "ON", Is::Ignition(true)),
+        i("Mixture", "FULL RICH", Is::MixtureRich),
+        i("Propeller area", "CLEAR", Is::Hand),
+        i("Starter", "ENGAGE", Is::Running(true)),
+        i("Right magneto", "ON", Is::Hand),
+        i("Oil pressure", "CHECK", Is::Hand),
+        i("Alternator", "ON", Is::Hand),
+    ] },
+    List { name: "Before takeoff", items: &[
+        i("Run up, magnetos", "CHECK at 2000 RPM", Is::Hand),
+        i("Carburettor heat", "CHECK, then OFF", Is::CarbHeat(false)),
+        i("Fuel pump", "ON", Is::Hand),
+        i("Flaps", "SET", Is::Hand),
+        i("Trim", "SET", Is::Hand),
+        i("Door", "LATCHED", Is::Hand),
+        i("Landing light", "ON", Is::Lights(true)),
+    ] },
+    List { name: "Takeoff", items: &[
+        i("Parking brake", "OFF", Is::ParkingBrake(false)),
+        i("Throttle", "FULL", Is::ThrottleFull),
+        i("Rotate", "60 KIAS (55 with flaps 25)", Is::Airborne),
+        i("Climb", "76 KIAS", Is::Hand),
+        i("Flaps", "UP", Is::FlapsUp),
+        i("Fuel pump", "OFF at a safe height", Is::Hand),
+    ] },
+    List { name: "Before landing", items: &[
+        i("Fuel selector", "PROPER TANK", Is::FuelOn),
+        i("Fuel pump", "ON", Is::Hand),
+        i("Mixture", "RICH", Is::MixtureRich),
+        i("Carburettor heat", "AS REQUIRED", Is::Hand),
+        i("Flaps", "SET (102 KIAS max), 40 on final at 66 KIAS", Is::FlapsFull),
+    ] },
+    List { name: "After landing", items: &[
+        i("Flaps", "UP", Is::FlapsUp),
+        i("Carburettor heat", "OFF", Is::CarbHeat(false)),
+        i("Fuel pump", "OFF", Is::Hand),
+    ] },
+    List { name: "Engine shutdown", items: &[
+        i("Parking brake", "SET", Is::ParkingBrake(true)),
+        i("Throttle", "IDLE", Is::ThrottleIdle),
+        i("Mixture", "IDLE CUT-OFF", Is::MixtureCutoff),
+        i("Magnetos", "OFF", Is::Ignition(false)),
+        i("Battery master and alternator", "OFF", Is::Master(false)),
+    ] },
+];
+
 /// airliners and business jets (boeing's normal checklist order).
 static JET: &[List] = &[
     List { name: "Before start", items: &[
@@ -519,6 +580,7 @@ pub fn lists(spec: &Spec) -> &'static [List] {
         _ if spec.fuel_kg <= 0.0 => GLIDER,
         0 => PISTON_RG,
         8 => PISTON_FIXED,
+        17 => PISTON_PA28,
         1 | 9 | 12 | 13 | 15 => JET,
         6 => SST,
         _ if spec.motor().is_some() => X15,

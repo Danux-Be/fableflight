@@ -136,7 +136,7 @@ pub fn class_of(spec: &aircraft::Spec) -> Class {
         return Class::None;
     }
     match key {
-        "c172" | "dr400" | "bonanza" => return Class::Light,
+        "c172" | "dr400" | "bonanza" | "pa28" => return Class::Light,
         _ => {}
     }
     match spec.id {
@@ -235,6 +235,8 @@ pub fn price_of(spec: &aircraft::Spec) -> Option<f64> {
         "c172" => 95_000.0,
         "dr400" => 80_000.0,
         "bonanza" => 380_000.0,
+        // (a 1999 Archer III on the used market: a round figure, not a quotation)
+        "pa28" => 140_000.0,
         _ => match class_of(spec) {
             Class::Light => 120_000.0,
             Class::BizJet => 9_000_000.0,

@@ -244,6 +244,10 @@ impl Game {
             "prop_up" => format!("{:.0} RPM", 1800.0 + 900.0 * p.propeller),
             "cowl_open" => format!("{:.0} %", p.cowl_flaps * 100.0),
             "landing_lights" => on_off(p.landing_lights).into(),
+            "fuel_pump" => on_off(p.switches & 1 != 0).into(),
+            "nav_lights" => on_off(p.switches & 2 != 0).into(),
+            "strobes" => on_off(p.switches & 4 != 0).into(),
+            "mag_left" | "mag_right" => format!("{}{}", on_off(p.pair_on(0, (id == "mag_right") as usize)), if p.starter_on || p.cranking { " · START" } else { "" }),
             "carb_heat" => on_off(p.carb_heat).into(),
             "pitot_heat" => on_off(p.pitot_heat).into(),
             "panel_lights" => on_off(p.panel_lights).into(),
@@ -533,6 +537,14 @@ impl Game {
             "cowl_open" => self.plane.cowl_flaps = (self.plane.cowl_flaps + 0.1).min(1.0),
             "cowl_close" => self.plane.cowl_flaps = (self.plane.cowl_flaps - 0.1).max(0.0),
             "landing_lights" => self.plane.landing_lights = !self.plane.landing_lights,
+            // The Archer's overhead rockers: the electric fuel pump, the
+            // navigation lights and the strobes (`Plane::switches`), and its
+            // two magneto switches, the halves of the one ignition.
+            "fuel_pump" => self.plane.switches ^= 1,
+            "nav_lights" => self.plane.switches ^= 2,
+            "strobes" => self.plane.switches ^= 4,
+            "mag_left" => self.pair_switch("fuel_control_l"),
+            "mag_right" => self.pair_switch("fuel_control_r"),
             "ap_vs" if !self.crashed => self.ap_vert(autopilot::Vert::Vs),
             "ap_at" => self.ap_at_toggle(),
             "ap_vs_up" | "ap_vs_down" => self.ap_vs_step(id == "ap_vs_up"),
@@ -564,8 +576,8 @@ impl Game {
             }
             "fuel_valve" | "fuel_next" | "fuel_prev" => {
                 self.plane.fuel_selector = self.plane.fuel_selector.turn(id != "fuel_prev");
-                // (The Bonanza's selector has LEFT, RIGHT and OFF: no BOTH.)
-                if std::ptr::eq(self.spec, &aircraft::bonanza::SPEC) && self.plane.fuel_selector == plane::FuelSelector::Center {
+                // (The Bonanza's and the Archer's selectors have LEFT, RIGHT and OFF: no BOTH.)
+                if matches!(self.spec.id, 10 | 17) && self.plane.fuel_selector == plane::FuelSelector::Center {
                     self.plane.fuel_selector = self.plane.fuel_selector.turn(id != "fuel_prev");
                 }
             }

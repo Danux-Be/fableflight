@@ -66,7 +66,7 @@ body is optional: leave a figure out to keep the body's.
 | Field | Meaning |
 | --- | --- |
 | `name`, `key` | What it is called, and its short name (letters, digits, `-`, `_`). |
-| `body` | `c172`, `dr400`, `747`, `g650`, `fa18`, `f4`, `f22`, `concorde` or `sr71`. Pick one of about the same size and kind: the landing gear and the points that touch the ground are the body's. |
+| `body` | `c172`, `dr400`, `pa28`, `747`, `g650`, `fa18`, `f4`, `f22`, `concorde` or `sr71`. Pick one of about the same size and kind: the landing gear and the points that touch the ground are the body's. |
 | `model`, `model_scale`, `model_offset`, `model_yaw_deg` | Its own model (a `.glb` in the folder); the scale; where the model's origin is from the centre of gravity, in metres (+x right, +y up, +z aft); a turn about the vertical. glTF models face +z, and are turned to face ahead. |
 | `mass_kg` | Mass with the tanks half full and the usual payload. |
 | `fuel_kg`, `fuel_flow_kg_h` | Usable fuel; the burn at idle, full power and in afterburner. |

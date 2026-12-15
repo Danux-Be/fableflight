@@ -653,6 +653,10 @@ pub enum Input {
     Launcher(u8),
     /// the weapons' master arm switch (`Plane::master_arm`: 0 safe, 1 armed)
     MasterArm,
+    /// one of a type's own switches that no other input covers (0 off, 1 on:
+    /// bit n of `Plane::switches`; the Archer's FUEL PUMP 0, NAV LIGHT 1,
+    /// STROB LIGHT 2)
+    Switch(u8),
 }
 
 /// How an input is shaped before it moves a piece.
@@ -661,6 +665,8 @@ pub enum Curve {
     Lin,
     /// 0 below a, 1 above b, smooth between
     Smooth(f32, f32),
+    /// 0 below a, 1 above b, straight between (a surface whose travel differs each way)
+    Ramp(f32, f32),
     /// up over a..b, back down over c..d (a door that opens for the gear to pass and closes behind it)
     Pulse(f32, f32, f32, f32),
 }
@@ -683,6 +689,10 @@ impl Drive {
         self.curve = Curve::Smooth(a, b);
         self
     }
+    pub const fn ramp(mut self, a: f32, b: f32) -> Self {
+        self.curve = Curve::Ramp(a, b);
+        self
+    }
     pub const fn pulse(mut self, a: f32, b: f32, c: f32, d: f32) -> Self {
         self.curve = Curve::Pulse(a, b, c, d);
         self
@@ -699,6 +709,7 @@ impl Drive {
         let y = match self.curve {
             Curve::Lin => x,
             Curve::Smooth(a, b) => smoothstep(a, b, x),
+            Curve::Ramp(a, b) => ((x - a) / (b - a)).clamp(0.0, 1.0),
             Curve::Pulse(a, b, c, d) => smoothstep(a, b, x) * (1.0 - smoothstep(c, d, x)),
         };
         self.offset + self.gain * y

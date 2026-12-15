@@ -211,6 +211,7 @@ fn quad(a: vec2f, b: vec2f, c: vec2f, d: vec2f) -> array<vec2f, 5> { return arra
 fn window(p: vec3f) -> f32 {
   if (kind() == 1u) { return window747(p); }
   if (kind() == 10u) { return window_bonanza(p); }
+  if (kind() == 17u) { return window_pa28(p); }
   // C-130: the flight deck's windows cut in the nose skin (c130::dims::window).
   if (kind() == 11u) { return window_c130(p); }
   // A380: the flight deck's windows cut in the nose skin (a380::dims::window,
@@ -248,6 +249,8 @@ fn window(p: vec3f) -> f32 {
 fn well(p: vec3f) -> f32 {
   if (kind() == 1u) { return well747(p); }
   if (kind() == 10u) { return well_bonanza(p); }
+  // (The Archer's gear is fixed.)
+  if (kind() == 17u) { return 1.0; }
   // C-130: the nose well and the main wells in the sponsons (c130::dims::well).
   if (kind() == 11u) { return well_c130(p); }
   // A380: the nose, wing gear and body gear wells (a380::dims::well, skin380.wgsl),
@@ -381,6 +384,7 @@ fn livery(L: vec3f, aa: f32, pt: u32) -> vec3f {
   if (kind() == 1u) { return livery747(L, aa, pt); }
   if (kind() == 8u) { return livery_dr400(L, aa, pt); }
   if (kind() == 10u) { return livery_bonanza(L, aa, pt); }
+  if (kind() == 17u) { return livery_pa28(L, aa, pt); }
   // C-130: its own scheme (livery_c130).
   if (kind() == 11u) { return livery_c130(L, aa, pt); }
   // A380: its own schemes (livery_a380, skin380.wgsl), in its specialised shader
@@ -530,6 +534,7 @@ fn weather(L: vec3f, N: vec3f, base: vec3f) -> vec4f {
   if (kind() == 1u) { return weather747(L, N, c, belly, n); }
   if (kind() == 8u) { return weather_dr400(L, N, c, belly); }
   if (kind() == 10u) { return weather_bonanza(L, N, c, belly); }
+  if (kind() == 17u) { return weather_pa28(L, N, c, belly); }
   // C-130: exhaust soot under the wings, oil, hydraulic grime (weather_c130; not the Cessna's).
   if (kind() == 11u) { return weather_c130(L, N, c, belly, n); }
   // A380: soot behind the Trents, gear bay and drain stains (weather_a380, skin380.wgsl;
@@ -761,6 +766,8 @@ fn relief(pt: u32, uv: vec2f, L: vec3f, Nl: vec3f, px: f32) -> vec3f {
   if (kind() == 8u && pt <= 6u) { return relief_dr400(pt, uv, L, px); }
   // The Bonanza: flush-riveted aluminium (its cabin keeps the shared patterns below).
   if (kind() == 10u && pt <= 6u) { return relief_bonanza(pt, uv, L, Nl, px); }
+  // The Archer: riveted aluminium, glassfibre cowl and fairings, beaded control surfaces.
+  if (kind() == 17u && pt <= 6u) { return relief_pa28(pt, uv, L, Nl, px); }
   // C-130: its own panel lines and rivets (relief_c130; not the Cessna's).
   if (kind() == 11u && (pt <= 6u || pt == P_NACELLE)) { return relief_c130(pt, L, Nl, px); }
   // A380: its own panel lines and fasteners (relief_a380, skin380.wgsl; not the
@@ -1371,6 +1378,12 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
         redline = 365.0;
         nd[0] = vec4f(dial(P0.x, 60.0, 450.0, a0, a1), 0.86, 0.035, 0.18);
       }
+      if (kind() == 17u) {
+        // The Archer III's markings, KIAS (POH VB-1611 section 2): white 45-102,
+        // green 50-125, yellow 125-154, the red line at 154.
+        arcs[0] = vec4f(50.0, 125.0, 0.86, 0.95); arcs[1] = vec4f(125.0, 154.0, 0.86, 0.95); arcs[2] = vec4f(45.0, 102.0, 0.79, 0.85);
+        redline = 154.0;
+      }
       if (kind() == 10u) {
         // The A36's markings, KIAS (G36/A36 limits, aircraft/bonanza): white
         // 51-122, green 61-165, yellow 165-203, the red line at 203.
@@ -1561,6 +1574,8 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       // (The 172RG's: a wide green arc 2100-2500, a narrow one 2500-2700 for 7,500 ft and above; POH figure 2-3.)
       if (kind() == 0u) { arcs[0] = vec4f(2100.0, 2500.0, 0.86, 0.95); arcs[1] = vec4f(2500.0, 2700.0, 0.90, 0.95); arc_col[1] = green; }
       redline = 2700.0;
+      // (The Archer III's, POH section 2: green 500-2700 rpm, red line 2700.)
+      if (kind() == 17u) { arcs[0] = vec4f(500.0, 2700.0, 0.86, 0.95); }
       // (The DR400/180's, flight manual p. 2.06: red arc 2150-2350 rpm, green 2350-2600, red line 2700.)
       if (kind() == 8u) {
         arcs[0] = vec4f(2350.0, 2600.0, 0.86, 0.95);
@@ -1579,12 +1594,12 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       if (kind() == 10u) { arcs[0] = vec4f(15.0, 29.6, 0.86, 0.95); }
       nd[0] = vec4f(dial(P2.y, vmin, vmax, a0, a1), 0.86, 0.04, 0.18); nn = 1;
     }
-    case 8u, 9u, 10u, 11u, 12u, 13u, 16u, 18u, 34u, 70u, 71u: { // small engine gauges, dial low on the face
+    case 8u, 9u, 10u, 11u, 12u, 13u, 16u, 18u, 34u, 70u, 71u, 72u: { // small engine gauges, dial low on the face
       a0 = rad(-60.0); a1 = rad(60.0); tn = 10.0; tper = 5.0;
       q = (uv + vec2f(0.0, 0.35)) * 0.78;
       var v = 0.0; var g0 = 0.0; var g1 = 0.0;
-      if (id == 8u) { v = P2.z; vmax = select(26.0, max(G.cockpit[0].w, 1.0), kind() == 0u || kind() == 10u); g0 = 2.0; g1 = vmax; }
-      if (id == 9u) { v = P2.w; vmax = select(26.0, max(G.cockpit[0].w, 1.0), kind() == 0u || kind() == 10u); g0 = 2.0; g1 = vmax; }
+      if (id == 8u) { v = P2.z; vmax = select(26.0, max(G.cockpit[0].w, 1.0), kind() == 0u || kind() == 10u || kind() == 17u); g0 = 2.0; g1 = vmax; }
+      if (id == 9u) { v = P2.w; vmax = select(26.0, max(G.cockpit[0].w, 1.0), kind() == 0u || kind() == 10u || kind() == 17u); g0 = 2.0; g1 = vmax; }
       if (id == 10u) { v = P3.x; vmin = 100.0; vmax = 250.0; g0 = 100.0; g1 = 240.0; }
       if (id == 11u) { v = P3.y; vmax = 115.0; g0 = 60.0; g1 = 90.0; redline = 114.0; }
       if (id == 12u) { v = P3.w; vmin = -60.0; vmax = 60.0; g0 = -5.0; g1 = 60.0; }
@@ -1614,6 +1629,15 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
         if (id == 10u) { v = (P3.x - 32.0) / 1.8; vmin = 40.0; vmax = 140.0; g0 = 60.0; g1 = 118.0; redline = 118.0; }
         if (id == 11u) { v = P3.y * 0.0689; vmax = 10.0; g0 = 3.8; g1 = 6.5; redline = 7.9; }
       }
+      // The Archer III's (POH section 2): oil temperature green 100-245 F, red
+      // line 245; oil pressure green 55-95 psi, red lines 25 and 115; 72:
+      // fuel pressure, psi (green 0.5-8, red lines at both), from the pumps
+      // (game/scene.rs `cockpit_globals` row 12 x).
+      if (kind() == 17u) {
+        if (id == 10u) { vmax = 260.0; g1 = 245.0; redline = 245.0; }
+        if (id == 11u) { vmax = 120.0; g0 = 55.0; g1 = 95.0; redline = 115.0; arcs[1] = vec4f(0.0, 25.0, 0.86, 0.95); arc_col[1] = vec3f(0.6, 0.02, 0.01); }
+      }
+      if (id == 72u) { v = G.cockpit[12].x; vmax = 10.0; g0 = 0.5; g1 = 8.0; redline = 8.0; arcs[1] = vec4f(0.0, 0.5, 0.86, 0.95); arc_col[1] = vec3f(0.6, 0.02, 0.01); }
       if (id == 70u) { v = min((P2.z + P2.w) * 3.785, 110.0); vmax = 110.0; g0 = 10.0; g1 = 110.0; }
       if (id == 71u) { v = 320.0 * smoothstep(250.0, 700.0, P2.x); vmax = 600.0; g0 = 35.0; g1 = 550.0; }
       arcs[0] = vec4f(g0, g1, 0.86, 0.95); arc_col[0] = green;
@@ -2564,6 +2588,7 @@ fn cabin_box(L: vec3f) -> f32 {
     case 8u: { return step(abs(L.x), 0.59) * step(-0.69, L.z) * step(L.z, 1.12) * step(L.y, 0.62); }
     case 9u: { return step(abs(L.x), G650_TUB.x) * step(G650_TUB.z, L.z) * step(L.z, G650_TUB.w) * step(G650_TUB.y, L.y); }
     case 10u: { return step(abs(L.x), 0.58) * step(-1.11, L.z) * step(L.z, 2.69) * step(-0.5, L.y) * step(L.y, 0.78); }
+    case 17u: { return step(abs(L.x), 0.565) * step(-1.04, L.z) * step(L.z, 1.74) * step(-0.44, L.y) * step(L.y, 0.81); }
     // C-130: the flight deck envelope (c130::dims DECK_*: floor, forward limit, aft bulkhead).
     case 11u: { return step(abs(L.x), C130_DECK.x) * step(C130_DECK.z, L.z) * step(L.z, C130_DECK.w) * step(C130_DECK.y, L.y); }
     case 12u: { return step(abs(L.x), A350_TUB.x) * step(A350_TUB.z, L.z) * step(L.z, A350_TUB.w) * step(A350_TUB.y, L.y); }
@@ -2582,7 +2607,7 @@ fn cabin_part(id: u32, pt: u32) -> f32 {
   switch kind() {
     case 1u, 11u: { return select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE); }
     case 2u, 3u, 4u, 6u, 7u, 9u, 12u, 13u: { return select(0.0, 1.0, pt != P_HORNET); }
-    case 10u: { return select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE && pt != P_COWL && pt != P_WING); }
+    case 10u, 17u: { return select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE && pt != P_COWL && pt != P_WING); }
     // (The X-15's tub walls lie against its outer skin: only the material tells
     // them apart — the skin is plain satin, the cockpit's satin carries a pattern.)
     case 16u: { return select(1.0, 0.0, id == M_SATIN && pt == 0u); }
@@ -2873,6 +2898,19 @@ fn surface(in: VOut) -> Shaded {
         let wk = walkway_bonanza(L, px);
         rough = mix(rough, 0.85, wk);
         spec_k = mix(spec_k, 0.5, wk);
+      }
+      if (kind() == 17u && id == 1u) {
+        // The Archer's metallic paint (pa28::LIVERIES): flake under a clear coat.
+        let mk = pa28_metallic();
+        metal = 0.55 * mk;
+        rough = mix(rough, 0.24 + 0.10 * fine.g, mk);
+        albedo *= mix(1.0, 0.92 + 0.16 * fine.r, mk);
+        if (pt == P_WING) {
+          let wk = walkway_pa28(L, px);
+          rough = mix(rough, 0.85, wk);
+          spec_k = mix(spec_k, 0.5, wk);
+          metal *= 1.0 - wk;
+        }
       }
       if (kind() == 8u && pt == P_WING) {
         let wk = walkway_dr400(L, px);
@@ -3824,6 +3862,7 @@ fn tex_glass(in: VOut) -> vec4f {
   if (kind() == 9u) { in_cabin = from_inside && abs(eye_l.x) < G650_CABIN[0] && eye_l.y > G650_CABIN[1] && eye_l.y < G650_CABIN[2] && eye_l.z > G650_CABIN[3] && eye_l.z < G650_CABIN[4]; }
   if (kind() == 8u) { in_cabin = from_inside && abs(eye_l.x) < 0.59 && eye_l.y > -0.52 && eye_l.y < 0.62 && eye_l.z > -0.69 && eye_l.z < 1.12; }
   if (kind() == 10u) { in_cabin = from_inside && abs(eye_l.x) < 0.58 && eye_l.y > -0.46 && eye_l.y < 0.78 && eye_l.z > -1.1 && eye_l.z < 2.7; }
+  if (kind() == 17u) { in_cabin = from_inside && abs(eye_l.x) < 0.565 && eye_l.y > -0.44 && eye_l.y < 0.81 && eye_l.z > -1.04 && eye_l.z < 1.74; }
   if (kind() == 12u) { in_cabin = from_inside && abs(eye_l.x) < A350_CABIN[0] && eye_l.y > A350_CABIN[1] && eye_l.y < A350_CABIN[2] && eye_l.z > A350_CABIN[3] && eye_l.z < A350_CABIN[4]; }
   if (kind() == 13u) { in_cabin = from_inside && abs(eye_l.x) < A320_CABIN[0] && eye_l.y > A320_CABIN[1] && eye_l.y < A320_CABIN[2] && eye_l.z > A320_CABIN[3] && eye_l.z < A320_CABIN[4]; }
   if (kind() == 16u) { in_cabin = from_inside && abs(eye_l.x) < X15_CABIN[0] && eye_l.y > X15_CABIN[1] && eye_l.y < X15_CABIN[2] && eye_l.z > X15_CABIN[3] && eye_l.z < X15_CABIN[4]; }
@@ -5821,5 +5860,310 @@ fn relief_bonanza(pt0: u32, uv: vec2f, L: vec3f, Nl: vec3f, px: f32) -> vec3f {
   }
   // Flush rivets: barely proud of the skin; the ring of grime round each shows them.
   h += rv * 0.00006;
+  return vec3f(h, sat(dirt) * min(1.0, 0.0022 / gw), rv);
+}
+
+// ---------------------------------------------------------------- the Archer (kind 17, aircraft/pa28)
+// A riveted aluminium semi-monocoque with a glassfibre cowling, wing tips
+// and wheel fairings (no rivets on those), beaded skins on the stabilator,
+// rudder, ailerons and flaps, one cabin door and a baggage door on the
+// right. Body frame; uv as pa28/mod.rs builds it (fuselage: station z, arc
+// from the top; wing and tail: span station, signed chord distance). Window
+// and door outlines: keep in step with pa28::window, DOOR and BAGGAGE.
+// (No loops, as the Bonanza's code above: see its note.)
+
+fn window_pa28(p: vec3f) -> f32 {
+  let zy = vec2f(p.z, p.y);
+  var d = sd_poly(zy, array<vec2f, 5>(vec2f(-0.93, 0.44), vec2f(-0.55, 0.30), vec2f(-0.235, 0.72), vec2f(-0.20, 0.86), vec2f(-0.97, 0.86)), 5) + 0.01;
+  d = max(d, p.z - (-0.42 + 0.60 * p.x * p.x));
+  if (abs(p.x) > 0.30 && p.y < 0.76) {
+    d = min(d, sd_poly(zy, array<vec2f, 5>(vec2f(-0.43, 0.27), vec2f(0.45, 0.27), vec2f(0.45, 0.68), vec2f(-0.14, 0.68), vec2f(-0.445, 0.30)), 5) - BON_WIN_R);
+    d = min(d, bon_rect(zy, vec2f(0.56, 0.235), vec2f(1.10, 0.60)) - BON_WIN_R);
+    d = min(d, bon_rect(zy, vec2f(1.21, 0.215), vec2f(1.60, 0.50)) - BON_WIN_R);
+  }
+  return d;
+}
+// The cabin door and the baggage door (right side): distance to their outlines.
+fn door_pa28(L: vec3f) -> f32 {
+  return sd_poly(vec2f(L.z, L.y), array<vec2f, 5>(vec2f(-0.50, -0.17), vec2f(0.52, -0.17), vec2f(0.52, 0.77), vec2f(-0.16, 0.77), vec2f(-0.52, 0.30)), 5);
+}
+fn baggage_pa28(L: vec3f) -> f32 {
+  return bon_rect(vec2f(L.z, L.y), vec2f(1.18 + 0.03, -0.37 + 0.03), vec2f(1.69 - 0.03, 0.17 - 0.03)) - 0.03;
+}
+// The wing's leading edge (z) and chord at span station s (pa28::wing_sect).
+fn pa28_le(s: f32) -> f32 { return -0.32004 - 0.391 * max(1.24 - s, 0.0) + 0.0916 * max(s - 2.68, 0.0); }
+fn pa28_chord(s: f32) -> f32 { return 1.6 - 0.1018 * max(s - 2.68, 0.0) + 0.32004 + pa28_le(s); }
+// The black non-slip walk on the right wing root, from the trailing edge
+// forward past the door.
+fn walkway_pa28(L: vec3f, aa: f32) -> f32 {
+  if (L.x < 0.55 || L.x > 1.15) { return 0.0; }
+  let le = pa28_le(L.x);
+  let c = pa28_chord(L.x);
+  let xc = (L.z - le) / c;
+  let chord_y = -0.40 + 0.1228 * L.x - (L.z - le) * 0.03;
+  if (L.y < chord_y + 0.01) { return 0.0; }
+  let e = min(min(L.x - 0.60, 1.08 - L.x), min(xc - 0.22, 0.83 - xc) * c);
+  return smoothstep(-aa, aa, e);
+}
+// Thin parallel stripes: `n` of them `pitch` apart, each `w` wide, the first
+// centred on d = 0 (d: distance across them). Ink coverage.
+fn pa28_pins(d: f32, n: f32, pitch: f32, w: f32, aa: f32) -> f32 {
+  let k = clamp(round(d / pitch), 0.0, n - 1.0);
+  return smoothstep(w * 0.5 + aa, w * 0.5 - aa, abs(d - k * pitch));
+}
+// The registration (the scheme's title), slanted block letters centred at
+// (zc, yc) on each side of the fuselage, `h` tall, reading the right way
+// round on both sides.
+fn pa28_reg(L: vec3f, zc: f32, yc: f32, h: f32, aa: f32) -> f32 {
+  if (abs(L.x) < 0.08 || abs(L.y - yc) > h * 0.75 || abs(L.z - zc) > h * 4.2) { return 0.0; }
+  let x = (L.z - zc) * -sign(L.x) - (L.y - yc) * 0.22;
+  return title_ink(vec2f(x, L.y), vec2f(0.0, yc), h, 0.30, aa);
+}
+// The paint (pa28::LIVERIES; PT.a the lower colour or the stripe, PT.b the
+// upper colour, PT.c the pinstripes, PT.d the registration's letters):
+// style 1, as N343MM wears it: the upper colour over the top of the
+// fuselage, the cowling, the wings and the stabilator, the lower colour
+// below a band of five thin pinstripes that runs from the nose to the tail
+// under the windows, the fin's upper half in the lower colour above the
+// same pinstripes sloping across it, the wing tips and the lower halves of
+// the wheel fairings in the lower colour, the registration large on the
+// aft fuselage; style 2, a generic club scheme: the upper colour all over,
+// a broad cheat line and a thin one under it, a band across the fin,
+// coloured tips and fairings. Style 0 (none picked, or another type flown):
+// plain white. The manufacturer's emblem and model script are not drawn.
+// The glass, rubber, exhaust, the polished spinner and the bare propeller
+// are other materials and never come here.
+fn livery_pa28(L: vec3f, aa: f32, pt: u32) -> vec3f {
+  var c = WHITE_PAINT;
+  let style = livery_style();
+  let ax = abs(L.x);
+  if (style > 0u) { c = PT.b.rgb; }
+  if (pt == P_WING) {
+    let wk = walkway_pa28(L, aa);
+    if (wk > 0.0) { return mix(c, vec3f(0.035, 0.035, 0.037), wk); }
+  }
+  if (style == 0u) { return c; }
+  let low = PT.a.rgb;
+  let pin = PT.c.rgb;
+  let roof = 0.815 - 0.1325 * (L.z - 0.08);
+  if (L.y < -0.53) {
+    // The wheel fairings: split a little above the axles.
+    let d = L.y + 0.735;
+    c = mix(c, low, smoothstep(aa, -aa, d));
+    if (style == 1u) { c = mix(c, pin, pa28_pins(d - 0.012, 3.0, 0.016, 0.006, aa)); }
+    return c;
+  }
+  if (L.z > 2.6 && L.y > roof + 0.012 && ax < 0.09) {
+    // The fin and rudder: a boundary sloping up aft.
+    let d = (L.y - (0.70 + 0.42 * (L.z - 4.2))) * 0.922;
+    if (style == 1u) {
+      c = mix(c, low, smoothstep(0.094 - aa, 0.094 + aa, d));
+      c = mix(c, pin, pa28_pins(d, 5.0, 0.019, 0.008, aa));
+    } else {
+      c = mix(c, low, smoothstep(0.075 + aa, 0.075 - aa, abs(d)));
+      c = mix(c, pin, smoothstep(0.012 + aa, 0.012 - aa, abs(d + 0.115)));
+    }
+    return c;
+  }
+  if (pt == P_WING || pt == P_CTRL || ax > 0.62) {
+    // Wings, stabilator, strut fairings: the upper colour; the wing's
+    // glassfibre tips beyond the outer rib (pa28::TIP_RIB) in the lower.
+    if (ax > 5.22) { c = low; }
+    return c;
+  }
+  // The fuselage and cowling.
+  if (style == 1u) {
+    let d = L.y - 0.085;
+    c = mix(low, c, smoothstep(-aa, aa, d));
+    c = mix(c, pin, pa28_pins(d - 0.008, 5.0, 0.019, 0.008, aa));
+    c = mix(c, PT.d.rgb, pa28_reg(L, 2.70, -0.125, 0.25, aa));
+  } else {
+    // The cheat line: pointed at the nose, level under the windows.
+    let taper = smoothstep(-2.13, -1.70, L.z);
+    let d = L.y - 0.07;
+    c = mix(c, low, smoothstep(0.065 * taper + aa, 0.065 * taper - aa, abs(d)));
+    c = mix(c, pin, smoothstep(0.011 * taper + aa, 0.011 * taper - aa, abs(d + 0.105 * taper)));
+    c = mix(c, PT.d.rgb, pa28_reg(L, 2.62, 0.285, 0.17, aa));
+  }
+  return c;
+}
+// How metallic the Archer's paint is (PT.c.w), away from the walkway.
+fn pa28_metallic() -> f32 { return select(0.0, PT.c.w, livery_style() > 0u); }
+// Exhaust soot from the stack under the cowl along the belly, oil mist from
+// the breather, a tide mark round each fuel filler, scuffs on the wing walk's edges.
+fn weather_pa28(L: vec3f, N: vec3f, base: vec3f, belly: f32) -> vec4f {
+  var c = base;
+  let ax = abs(L.x);
+  let d = L.z + 1.09;
+  if (d > -0.05 && L.y < -0.2 && L.z < 2.6 && ax < 0.6) {
+    let cx = 0.12;
+    let spread = 0.04 + max(d, 0.0) * 0.07;
+    let streak = nz(vec3f(L.x * 9.0, L.y * 9.0, L.z * 0.4)).r;
+    let soot = exp(-pow((L.x - cx) / spread, 2.0)) * exp(-max(d, 0.0) / 1.3) * smoothstep(-0.05, 0.03, d) * sat(belly * 1.6) * (0.5 + 0.7 * streak);
+    c = mix(c, vec3f(0.035, 0.03, 0.026), sat(soot * 1.2));
+  }
+  if (L.y < -0.38 && L.y > -0.53 && L.z > -1.1 && L.z < 1.8) {
+    let oil = exp(-L.x * L.x / 0.012) * exp(-(L.z + 1.0) / 1.2) * (0.4 + 0.6 * nz(vec3f(L.x * 6.0, 0.0, L.z * 0.6)).b);
+    c = mix(c, c * vec3f(0.6, 0.5, 0.34), sat(oil * 0.5));
+  }
+  let fl = length(vec2f(ax - 1.62, L.z - 0.0));
+  if (fl < 0.3 && L.y > -0.3) {
+    let f = exp(-fl / 0.07) * (0.4 + 0.6 * nz(vec3f(L.x * 14.0, 0.0, L.z * 14.0)).r) * smoothstep(0.04, 0.05, fl);
+    c = mix(c, c * vec3f(0.74, 0.84, 1.0), sat(f * 1.3));
+  }
+  if (L.x > 0.5 && L.x < 1.2 && L.y > -0.4 && L.y < -0.05 && L.z > -0.6 && L.z < 1.3) {
+    let scuff = smoothstep(0.55, 0.9, nz(L * vec3f(5.0, 5.0, 2.0)).g) * sat(N.y * 2.0);
+    c = mix(c, c * vec3f(0.80, 0.78, 0.74), scuff * 0.4);
+  }
+  return vec4f(c, 0.08 * belly);
+}
+fn relief_pa28(pt: u32, uv: vec2f, L: vec3f, Nl: vec3f, px: f32) -> vec3f {
+  var h = 0.0;
+  var dirt = 0.0;
+  var rv = 0.0;
+  let gw = max(0.0007, px * 0.9);
+  let ga = 0.00045 * min(1.0, 0.0012 / gw);
+  // Universal-head rivets on the Cherokee's skins: small domes, proud of the skin.
+  let rr = 0.0024;
+  let rf = 1.0 - smoothstep(rr * 0.5, rr * 1.6, px);
+  switch pt {
+    case 1u: { // fuselage
+      let z = uv.x;
+      let s = abs(uv.y);
+      // Skin laps (seams with a rivet row beside them) and frames (rows only).
+      var dl = 1.0;
+      dl = bon_near(z, -1.05, dl); dl = bon_near(z, -0.50, dl); dl = bon_near(z, 0.52, dl); dl = bon_near(z, 1.18, dl); dl = bon_near(z, 1.75, dl);
+      dl = bon_near(z, 2.35, dl); dl = bon_near(z, 2.95, dl); dl = bon_near(z, 3.55, dl); dl = bon_near(z, 4.15, dl);
+      var df = 1.0;
+      df = bon_near(z, -0.78, df); df = bon_near(z, 0.0, df); df = bon_near(z, 0.85, df); df = bon_near(z, 1.45, df);
+      df = bon_near(z, 2.05, df); df = bon_near(z, 2.65, df); df = bon_near(z, 3.25, df); df = bon_near(z, 3.85, df);
+      h -= ga * line(dl, gw);
+      dirt += line(dl, gw * 2.5);
+      rv = max(rv, rivets(s, abs(abs(dl) - 0.011), 0.024, rr) * rf);
+      rv = max(rv, rivets(s, abs(df), 0.030, rr) * rf);
+      // Longitudinal laps: under the window belt and low on the sides of the
+      // cabin; on the tail cone, two laps and stringer rows between.
+      let cab = z > -1.05 && z < 1.75 && abs(L.x) > 0.3;
+      let dy = select(L.y + 0.27, L.y - 0.17, abs(L.y - 0.17) < abs(L.y + 0.27));
+      let ds = select(s - 0.80, s - 0.34, abs(s - 0.34) < abs(s - 0.80));
+      let dlong = select(select(1.0, ds, z > 1.75), dy, cab);
+      h -= ga * line(dlong, gw);
+      dirt += line(dlong, gw * 2.0);
+      rv = max(rv, rivets(z, abs(dlong - 0.010), 0.026, rr) * rf);
+      let k = (fract(s / 0.15) - 0.5) * 0.15;
+      rv = max(rv, rivets(z, k, 0.040, rr * 0.9) * rf * 0.8 * step(1.75, z));
+      // The doors on the right (a wider, darker gap).
+      var dd = 1.0;
+      if (L.x > 0.2) { dd = min(abs(door_pa28(L)), abs(baggage_pa28(L))); }
+      h -= ga * 1.8 * line(dd, gw * 1.3);
+      dirt += line(dd, gw * 3.0);
+    }
+    case 2u: { // wing
+      let s = abs(uv.x);
+      let av = abs(uv.y);
+      let c = pa28_chord(min(s, 5.22));
+      let xc = av / c;
+      if (s < 5.22) {
+        let hinge = select(1.0, select(0.84, 0.83, s < 2.68), s > 0.58 && s < 5.19);
+        if (s > 0.70 && xc < hinge - 0.01) {
+          let d = (fract((s - 0.70) / 0.30 + 0.5) - 0.5) * 0.30;
+          rv = max(rv, rivets(av, d, 0.026, rr) * rf);
+        }
+        // The main spar's cap and the rear spar.
+        rv = max(rv, rivets(s, abs(abs(xc - 0.30) * c - 0.011), 0.025, rr) * rf);
+        rv = max(rv, rivets(s, abs(xc - 0.62) * c, 0.028, rr) * rf);
+        // The leading-edge skin's lap, both surfaces.
+        let le = av - 0.10 * c;
+        h -= ga * line(le, gw);
+        dirt += line(le, gw * 2.0);
+        rv = max(rv, rivets(s, abs(le + 0.010), 0.024, rr) * rf);
+        // The removable fuel tank: the leading edge's skin between two ribs,
+        // back to the spar, held by a close row of screws all round.
+        let o = bon_rect(vec2f(s, av), vec2f(0.95, -0.1), vec2f(2.20, 0.29 * c));
+        h -= ga * 1.4 * line(o, gw * 1.2);
+        dirt += line(o, gw * 2.5);
+        rv = max(rv, rivets(select(av, s, av > 0.29 * c - 0.02), abs(o + 0.012), 0.016, rr * 1.3) * rf * step(0.93, s) * step(s, 2.22) * step(av, 0.29 * c + 0.03));
+      }
+      // Spanwise splices: at the taper break, and the glassfibre tip's joint.
+      let ds = bon_near(s, 5.22, s - 2.68);
+      h -= ga * line(ds, gw);
+      dirt += line(ds, gw * 2.0);
+      if (s < 5.21) { rv = max(rv, rivets(av, abs(abs(ds) - 0.011), 0.024, rr) * rf); }
+      if (uv.y > 0.0 && L.x > 0.58 && L.x < 1.10 && xc > 0.21 && xc < 0.84) {
+        // The walkway's grit.
+        h += 0.0005 * nz(L * 180.0).r * (1.0 - smoothstep(0.0003, 0.0012, px));
+      }
+    }
+    case 5u: { // fin (and the dorsal fairing)
+      if (abs(Nl.x) > 0.5 && L.y > 0.45) {
+        let s = uv.x;
+        let av = abs(uv.y);
+        let d = (fract((s - 0.10) / 0.24 + 0.5) - 0.5) * 0.24;
+        let y = 0.25 + s;
+        let hinge = 4.227 + 0.30 * (y - 0.185) - (3.709 + 1.034 * (y - 0.596));
+        if (av < hinge - 0.03 && s < 0.96) {
+          rv = max(rv, rivets(av, d, 0.024, rr) * rf);
+          rv = max(rv, rivets(s, abs(av - 0.10), 0.024, rr) * rf);
+        }
+        rv = max(rv, rivets(s, abs(av - (hinge - 0.025)), 0.026, rr) * rf * step(s, 0.96));
+      }
+    }
+    case 3u: { // stabilator, rudder, ailerons, flaps: beaded skins
+      let s = abs(uv.x);
+      let av = abs(uv.y);
+      let d = (fract(s / 0.105) - 0.5) * 0.105;
+      // A rounded bead standing out of the skin between the nose and the trailing edge.
+      let stab = L.z > 3.9 && abs(Nl.y) > 0.5;
+      let fore = select(0.07, 0.30, stab);
+      let ends = smoothstep(fore, fore + 0.04, av);
+      h += 0.0022 * (1.0 - smoothstep(0.004, 0.017, abs(d))) * ends;
+      dirt += 0.12 * line(abs(d) - 0.018, gw * 2.0) * ends;
+      // The stabilator's own spar and ribs ahead of the beads.
+      if (stab) {
+        let r = (fract(s / 0.42 + 0.5) - 0.5) * 0.42;
+        rv = max(rv, rivets(av, r, 0.024, rr) * rf * step(av, 0.30));
+        rv = max(rv, rivets(s, abs(av - 0.19), 0.024, rr) * rf);
+      } else {
+        rv = max(rv, rivets(s, abs(av - 0.03), 0.028, rr) * rf * 0.9);
+      }
+    }
+    case 4u: { // glassfibre: the cowling's halves, the wheel fairings
+      if (L.y > -0.5 && L.z < -1.04 && abs(L.x) < 0.6) {
+        // The seam between the upper and lower cowl, the firewall's edge.
+        let dy = L.y - 0.10;
+        let dz = L.z + 1.055;
+        h -= ga * 1.5 * line(dy, gw) * step(-2.12, L.z);
+        dirt += line(dy, gw * 2.5) * step(-2.12, L.z);
+        h -= ga * 1.4 * line(dz, gw);
+        dirt += line(dz, gw * 2.5);
+        if (L.y > 0.3) {
+          // The oil filler door on top, right of the centre line.
+          let o = bon_rect(vec2f(L.z, L.x), vec2f(-1.63, 0.11), vec2f(-1.39, 0.29)) - 0.02;
+          h -= ga * 1.4 * line(o, gw);
+          dirt += line(o, gw * 2.0);
+        }
+      } else if (L.y < -0.53) {
+        // A wheel fairing: the joint between its front and rear halves.
+        let za = select(0.505, -1.504, L.z < -0.8);
+        let dz = L.z - za + 0.03;
+        h -= ga * 1.3 * line(dz, gw);
+        dirt += line(dz, gw * 2.0);
+      }
+    }
+    case 6u: { // tyre tread: circumferential grooves
+      var c = vec3f(sign(L.x) * 1.524, -0.768, 0.4750);
+      if (L.z < -0.8) { c = vec3f(0.0, -0.778, -1.524); }
+      let ax = abs(L.x - c.x);
+      let rad = length(L.yz - c.yz);
+      if (rad > 0.222 * 0.9) {
+        let gd = min(abs(ax - 0.022), abs(ax - 0.050));
+        h -= 0.002 * line(gd, max(0.003, px));
+        dirt += line(gd, max(0.004, px));
+      }
+    }
+    default: {}
+  }
+  // Universal-head rivets stand a little proud; grime gathers round each.
+  h += rv * 0.00028;
   return vec3f(h, sat(dirt) * min(1.0, 0.0022 / gw), rv);
 }
