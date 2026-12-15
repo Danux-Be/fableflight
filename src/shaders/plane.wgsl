@@ -2894,7 +2894,7 @@ fn surface(in: VOut) -> Shaded {
         rough = 0.35 + 0.15 * fine.g;
       }
       if (kind() == 1u && (id == 1u || pt == P_SPINNER)) {
-        let fn_ = skin747(Fin(albedo, rough, metal), pt, L, in.Nl, in.uv, in.wear, px);
+        let fn_ = skin747(Fin(albedo, rough, metal), pt, L, in.Nl, in.uv, in.wear, px, wd);
         albedo = fn_.c;
         rough = fn_.rough;
         metal = fn_.metal;
@@ -4830,7 +4830,8 @@ fn fairing747(L: vec3f) -> f32 {
 // shade apart, glazed windows, door seams and their markings, the radome's
 // lightning strips, bare leading edges, walkways, grime and soot.
 struct Fin { c: vec3f, rough: f32, metal: f32 };
-fn skin747(f0: Fin, pt: u32, L: vec3f, Nl: vec3f, uv: vec2f, wear: f32, px: f32) -> Fin {
+// `wd`: the skin's distance to its openings, as `surface` cut them (window747).
+fn skin747(f0: Fin, pt: u32, L: vec3f, Nl: vec3f, uv: vec2f, wear: f32, px: f32, wd: f32) -> Fin {
   var f = f0;
   let d = L.z + 31.6;
   let ax = abs(L.x);
@@ -4871,8 +4872,12 @@ fn skin747(f0: Fin, pt: u32, L: vec3f, Nl: vec3f, uv: vec2f, wear: f32, px: f32)
     // The flight deck windows' frames: a bare grey retainer about 4.5 cm wide
     // round each pane (as photographs show it, unpainted whatever the
     // livery), sealant where it meets the glass and a seam at its outer edge.
+    // (Measured by the cut itself, `wd`: evaluated a second time here, Apple's
+    // Metal compiler built this shader so that the skin's discard no longer
+    // happened over the windshields, which then showed as a dark sheet from
+    // the flight deck.)
     if (d > 3.8 && d < 6.8 && L.y > 2.9) {
-      let wf = window747(L);
+      let wf = wd;
       if (wf < 0.07) {
         let band = afill(wf - 0.045, px);
         f.c = mix(f.c, vec3f(0.40, 0.41, 0.42), band);
