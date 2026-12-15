@@ -286,7 +286,7 @@ impl Game {
         let flying = self.mode == Mode::Fly && !self.pause_open;
         // The globe itself is only on the start screen's Fly page; the main
         // menu, aircraft and settings pages cover it.
-        let globe = nav == Nav::Globe && self.menu.screen == menu::Screen::Fly;
+        let globe = nav == Nav::Globe && self.menu.screen.globe();
         // The flying axes, wherever Settings › Controls › Gamepad has put them.
         let map = &self.binds.pad;
         let stick = |s: padmap::Stick| match s {
@@ -689,6 +689,7 @@ impl Game {
             (Nav::Globe, Button::East) => self.menu_back(),
             (Nav::Globe, Button::Start) if self.menu.screen == menu::Screen::Fly => self.begin(),
             (Nav::Globe, Button::West) if self.menu.screen == menu::Screen::Fly => self.pad_pick_centre(),
+            (Nav::Globe, Button::West) if self.menu.screen == menu::Screen::Accidents => self.accidents_pick_centre(),
             (Nav::Globe, Button::LeftTrigger | Button::RightTrigger | Button::LeftTrigger2 | Button::RightTrigger2) if self.menu.screen == menu::Screen::Settings => {
                 self.settings_sec = self.settings_sec.cycle(matches!(b, Button::RightTrigger | Button::RightTrigger2));
                 self.pad_home = true;
@@ -765,12 +766,12 @@ impl Game {
             }
             // the world only takes it where nothing of the ui is: a cockpit control, or the globe.
             let over = self.egui_ctx.is_pointer_over_egui();
-            let ui = over || if self.mode == Mode::Fly { self.hotspot_under_mouse().is_none() } else { self.menu.screen != menu::Screen::Fly };
+            let ui = over || if self.mode == Mode::Fly { self.hotspot_under_mouse().is_none() } else { !self.menu.screen.globe() };
             if ui {
                 self.pad_events.push(button(true));
             } else if self.mode == Mode::Fly && self.hotspot_under_mouse().is_some() {
                 self.hot_click(true);
-            } else if self.mode == Mode::Menu && self.menu.screen == menu::Screen::Fly {
+            } else if self.mode == Mode::Menu && self.menu.screen.globe() {
                 self.menu.press = Some((x, y));
                 self.menu.dragged = 0.0;
             }
@@ -791,6 +792,11 @@ impl Game {
     pub(crate) fn globe_release(&mut self) {
         let Some((x, y)) = self.menu.press.take() else { return };
         if self.menu.dragged >= 6.0 {
+            return;
+        }
+        // On the accident globe a click opens a pin's card, or zooms into a bubble.
+        if self.menu.screen == menu::Screen::Accidents {
+            self.accidents_click(x, y);
             return;
         }
         let size = self.window.inner_size();
@@ -949,6 +955,11 @@ impl Game {
                     self.pad_home = true;
                 }
                 Screen::Fly if enter => self.begin(),
+                // Enter on an accident's briefing flies it
+                Screen::Accidents if enter && self.cases.brief.is_some() => {
+                    let i = self.cases.brief.as_ref().map_or(0, |p| p.idx);
+                    self.case_act(cases::Act::Fly(i));
+                }
                 Screen::Aircraft if enter && self.menu.air_tab == hangar_ui::Tab::Mine => {
                     self.menu.aircraft = self.menu.air_view;
                     self.menu.screen = self.menu.air_back;
@@ -981,6 +992,8 @@ impl Game {
             return;
         }
         match code {
+            // Enter puts a reconstruction's debrief away, flying on
+            KeyCode::Enter | KeyCode::NumpadEnter if self.recon.flight.as_ref().is_some_and(|f| f.debrief_up()) => self.case_act(cases::Act::KeepFlying),
             KeyCode::Tab => self.flight_menu_key(),
             KeyCode::Escape if self.radial.open => self.radial.open = false,
             // Esc closes a pop-up window first; otherwise it pauses.
@@ -1095,6 +1108,7 @@ impl Game {
                 self.status_until = self.real + 3.0;
             }
             KeyCode::KeyJ => self.minimap.toggle_full(),
+            KeyCode::F9 if self.recon_live() => self.end_case(recon::Outcome::Ended),
             KeyCode::F9 if self.trainer.is_some() => self.trainer_guides_toggle(),
             KeyCode::Comma if self.trainer.is_some() => self.plate_toggle(),
             KeyCode::Insert => {

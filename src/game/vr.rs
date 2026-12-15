@@ -237,7 +237,7 @@ impl Game {
             return None;
         }
         if self.mode == Mode::Menu {
-            Some(if self.menu.screen == menu::Screen::Fly {
+            Some(if self.menu.screen.globe() {
                 vr_menu::MenuKind::Globe
             } else {
                 vr_menu::MenuKind::FullScreen
@@ -296,7 +296,7 @@ impl Game {
             self.r
                 .xr_apply_haptic(cmd.hand, cmd.amplitude, cmd.frequency, cmd.duration_ns);
         }
-        if self.mode == Mode::Menu && self.menu.screen == menu::Screen::Fly {
+        if self.mode == Mode::Menu && self.menu.screen.globe() {
             if let Some((dx, dy)) = out.globe_drag {
                 self.menu.drag(dx, dy, h as f64, 60f64.to_radians());
             }

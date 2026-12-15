@@ -189,6 +189,9 @@ pub struct Flight {
     pub max_alt: f64,
     pub landings: Vec<Landing>,
     pub outcome: Outcome,
+    /// the NTSB case number when it was an accident reconstruction (recon.rs); absent in older logbooks
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub case: Option<String>,
 }
 
 impl Flight {
@@ -246,6 +249,7 @@ pub struct Tracker {
     touch: Option<Touch>,
     landings: Vec<Landing>,
     parked_t: f64,
+    case: Option<String>,
 }
 
 pub fn now_unix() -> i64 {
@@ -255,7 +259,13 @@ pub fn now_unix() -> i64 {
 impl Tracker {
     /// A new flight in `aircraft`, starting now.
     pub fn new(aircraft: &str) -> Self {
-        Tracker { aircraft: aircraft.into(), date: now_unix(), from: None, flying: false, took_off: false, off_t: 0.0, air_time: 0.0, distance: 0.0, max_alt: 0.0, last: None, sink: 0.0, touch: None, landings: Vec::new(), parked_t: 0.0 }
+        Tracker { aircraft: aircraft.into(), date: now_unix(), from: None, flying: false, took_off: false, off_t: 0.0, air_time: 0.0, distance: 0.0, max_alt: 0.0, last: None, sink: 0.0, touch: None, landings: Vec::new(), parked_t: 0.0, case: None }
+    }
+
+    /// The flight is the reconstruction of this NTSB case.
+    pub fn case(mut self, case: Option<String>) -> Self {
+        self.case = case;
+        self
     }
 
     /// One physics step of `dt` seconds.
@@ -366,7 +376,7 @@ impl Tracker {
                 if l.on_ground || crashed { airport_at(la, lo) } else { None }
             }),
         };
-        Some(Flight { date: self.date, aircraft: self.aircraft, from: self.from, to, air_time: self.air_time, distance: self.distance, max_alt: self.max_alt, landings: self.landings, outcome })
+        Some(Flight { date: self.date, aircraft: self.aircraft, from: self.from, to, air_time: self.air_time, distance: self.distance, max_alt: self.max_alt, landings: self.landings, outcome, case: self.case })
     }
 }
 
@@ -675,10 +685,16 @@ mod tests {
     #[test]
     fn the_logbook_round_trips_and_totals() {
         let mut b = Logbook::default();
-        b.add(Flight { date: 1, aircraft: "A".into(), from: Some("EBAW".into()), to: Some("EBBR".into()), air_time: 1800.0, distance: 40_000.0, max_alt: 900.0, landings: vec![], outcome: Outcome::Landed });
-        b.add(Flight { date: 2, aircraft: "B".into(), from: None, to: None, air_time: 3600.0, distance: 0.0, max_alt: 0.0, landings: vec![], outcome: Outcome::Crashed });
+        b.add(Flight { date: 1, aircraft: "A".into(), from: Some("EBAW".into()), to: Some("EBBR".into()), air_time: 1800.0, distance: 40_000.0, max_alt: 900.0, landings: vec![], outcome: Outcome::Landed, case: None });
+        b.add(Flight { date: 2, aircraft: "B".into(), from: None, to: None, air_time: 3600.0, distance: 0.0, max_alt: 0.0, landings: vec![], outcome: Outcome::Crashed, case: Some("ERA23LA191".into()) });
         let back: Logbook = serde_json::from_slice(&serde_json::to_vec(&b).unwrap()).unwrap();
         assert_eq!(back.flights, b.flights);
+        // A reconstruction keeps its NTSB number; an ordinary flight writes none, and an older logbook reads as ordinary flights.
+        assert_eq!(back.flights[1].case.as_deref(), Some("ERA23LA191"));
+        assert!(!serde_json::to_string(&b.flights[0]).unwrap().contains("case"));
+        let mut old = serde_json::to_value(&b.flights[0]).unwrap();
+        old.as_object_mut().unwrap().remove("case");
+        assert_eq!(serde_json::from_value::<Flight>(old).unwrap().case, None);
         let t = b.totals();
         assert_eq!((t.flights, t.crashes), (2, 1));
         assert!((t.hours - 1.5).abs() < 1e-9);
