@@ -2111,6 +2111,10 @@ impl Game {
             g.cam_delta[3] = 0.0;
             g.misc[2] = 0.0;
             g.vol_n[3] = 1.0;
+            // With no history to average it out, a dither that moves every frame
+            // (clouds, sky, the photo tiles' fades: all keyed to time.w) flickers
+            // in the video. Held still it is a fixed fine grain instead.
+            g.time[3] = 0.0;
         }
         // (a video's frame is kept once the scenery asked for above has come in)
         let grab = self.video.is_some() && self.video_grab();
