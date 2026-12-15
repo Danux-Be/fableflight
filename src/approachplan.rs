@@ -1517,6 +1517,16 @@ impl ApproachPlan {
             .into_iter()
             .map(|s| s.0)
             .find(|s| s.name == self.airport && crate::airports::norm_ident(&s.ident) == want)
+            // (a published ILS at an airport the game gives none: the plate says there is one.
+            // The game's localizer runs down its own runway, whose ends it knows to some ten
+            // metres: taken only where that lies along the plate's final course, within 0.3
+            // degrees, or it would lead a quarter of a mile off the final five miles out;
+            // elsewhere the plate's own path is flown, as before.)
+            .or_else(|| {
+                let c = self.final_app.course_true?;
+                let st = (self.vertical == VerticalGuidance::Glideslope && self.final_app.localizer.is_some()).then(|| crate::nav::ils_at(&self.airport, &rw.ident)).flatten()?;
+                (((st.course - c + 540.0).rem_euclid(360.0) - 180.0).abs() < 0.3).then_some(st)
+            })
     }
 
     // (the plate's briefing, for the coach: step 3)
