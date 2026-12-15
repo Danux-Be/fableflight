@@ -790,14 +790,24 @@ fn sources(apt: &str, name: &str, trans: Option<&str>) -> Result<(Vec<Src>, Opti
     let db = navdata::Db::get();
     let routes = db.approach_routes(apt, name);
     let fin = routes.iter().find(|r| r.trans.is_empty()).ok_or(PlanError::UnknownApproach)?;
+    let own = match trans {
+        Some(t) if is_own_route(t) => Some(own_route(t).ok_or(PlanError::UnknownTransition)?),
+        _ => None,
+    };
     let tr = match trans {
-        Some(t) => Some(routes.iter().find(|r| r.trans == t).ok_or(PlanError::UnknownTransition)?),
-        None => None,
+        Some(t) if own.is_none() => Some(routes.iter().find(|r| r.trans == t).ok_or(PlanError::UnknownTransition)?),
+        _ => None,
     };
     let pair = |r: &navdata::Route, seg: Segment| -> Vec<Src> {
         r.legs.iter().enumerate().map(|(i, l)| Src { raw: l.clone(), coded: r.coded.get(i).cloned().unwrap_or_default(), seg, roles: Vec::new() }).collect()
     };
     let mut out = tr.map(|r| pair(r, Segment::Initial)).unwrap_or_default();
+    if let (Some(mut legs), Some(first)) = (own, fin.legs.first()) {
+        // the pilot's own waypoints end at the approach's first fix, as a transition does
+        // (that leg and the final's first then become one: see `build_with`).
+        legs.push(RawLeg { pt: "TF".into(), course: None, alt_desc: ' ', alt1: None, alt2: None, speed: None, ..first.clone() });
+        out = legs.into_iter().map(|l| Src { raw: l, coded: Coded::default(), seg: Segment::Initial, roles: Vec::new() }).collect();
+    }
     out.extend(pair(fin, Segment::Intermediate));
     let info = db.approach(apt, name);
     if let Some(a) = info {
@@ -809,6 +819,36 @@ fn sources(apt: &str, name: &str, trans: Option<&str>) -> Result<(Vec<Src>, Opti
         return Err(PlanError::NoLegs);
     }
     Ok((out, info))
+}
+
+/// The mark of a lead-in of the pilot's own waypoints, given where a transition's name goes:
+/// `@NAME/LAT/LON/ALT_FT;NAME/LAT/LON/ALT_FT` (no commas, so that it passes in
+/// `--fly-approach AIRPORT,APPROACH,TRANSITION`). It is not part of the published
+/// procedure, and whatever shows it says so (`own_route_label`).
+pub fn is_own_route(trans: &str) -> bool {
+    trans.starts_with('@')
+}
+
+/// The waypoints of an own route, in order: the first where the flight starts, each flown
+/// to and crossed at its altitude. None if it does not read, or names nothing.
+pub fn own_route(trans: &str) -> Option<Vec<RawLeg>> {
+    let mut out = Vec::new();
+    for (i, w) in trans.strip_prefix('@')?.split(';').map(str::trim).filter(|w| !w.is_empty()).enumerate() {
+        let p: Vec<&str> = w.split('/').map(str::trim).collect();
+        let [name, lat, lon, alt] = p[..] else { return None };
+        let (lat, lon, alt) = (lat.parse::<f64>().ok()?, lon.parse::<f64>().ok()?, alt.parse::<f64>().ok()?);
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric()) || !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) || !(0.0..=60000.0).contains(&alt) {
+            return None;
+        }
+        out.push(RawLeg { fix: name.to_ascii_uppercase(), lat, lon, pt: if i == 0 { "IF" } else { "TF" }.into(), course: None, alt_desc: ' ', alt1: Some(alt), alt2: None, speed: None });
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// An own route as a title names it: its waypoints, and that they are the pilot's own.
+pub fn own_route_label(trans: &str) -> Option<String> {
+    let names: Vec<String> = own_route(trans)?.into_iter().map(|l| l.fix).collect();
+    Some(format!("{} (own waypoints, not published)", names.join(", ")))
 }
 
 /// A generated approach's missed approach: straight ahead to the intermediate fix's
@@ -925,7 +965,7 @@ pub fn build_with(apt: &str, name: &str, trans: Option<&str>, opt: Options) -> R
     let mut plan = ApproachPlan {
         airport: apt.to_string(),
         name: name.to_string(),
-        transition: trans.map(String::from),
+        transition: trans.map(|t| own_route_label(t).unwrap_or_else(|| t.to_string())),
         kind,
         variant,
         runway: runway_ident.clone(),

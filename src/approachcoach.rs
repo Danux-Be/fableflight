@@ -371,6 +371,11 @@ fn alt_msg(r: AltRule) -> Msg {
     }
 }
 
+/// "at or above 3000 ft", as text (for the video's standing panel).
+pub(crate) fn alt_text(r: AltRule) -> String {
+    alt_msg(r).text()
+}
+
 /// An altitude restriction, with a note when the plate does not print it.
 fn constraint_msg(a: &AltConstraint) -> Msg {
     if a.charted {
@@ -1104,6 +1109,12 @@ impl Callout {
     /// The reasons, in the interface language.
     pub fn why_text(&self) -> Vec<String> {
         self.why.iter().map(Msg::text).collect()
+    }
+
+    /// The callout alone as said, in English, without its reasons.
+    pub fn spoken_brief(&self) -> String {
+        let s = self.msg.spoken().trim().to_string();
+        if s.ends_with(['.', '!', '?']) { s } else { format!("{s}.") }
     }
 
     /// All of it as said, in English.

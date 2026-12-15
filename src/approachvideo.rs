@@ -97,6 +97,164 @@ impl View {
     }
 }
 
+/// How hard the picture is compressed: its quality against the file's size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Picture {
+    /// As good as lossless to the eye: the largest files (about 48 MB a minute at 1080p30).
+    Best,
+    /// Hard to tell from `Best` at normal viewing, about a third smaller: the default.
+    #[default]
+    High,
+    /// About a third of `Best`'s size, for sending and uploading: a little soft in fine detail.
+    Compact,
+}
+
+impl Picture {
+    pub fn parse(s: &str) -> Option<Picture> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "best" | "max" | "archive" => Some(Picture::Best),
+            "high" | "default" => Some(Picture::High),
+            "compact" | "small" => Some(Picture::Compact),
+            _ => None,
+        }
+    }
+
+    pub fn arg(self) -> &'static str {
+        match self {
+            Picture::Best => "best",
+            Picture::High => "high",
+            Picture::Compact => "compact",
+        }
+    }
+
+    /// x264's constant rate factor (lower: better and larger).
+    fn crf(self) -> u32 {
+        match self {
+            Picture::Best => 18,
+            Picture::High => 21,
+            Picture::Compact => 25,
+        }
+    }
+
+    /// The bit rate of the encoders that take one, bits a pixel.
+    fn bits_per_pixel(self) -> f64 {
+        match self {
+            Picture::Best => 0.15,
+            Picture::High => 0.10,
+            Picture::Compact => 0.06,
+        }
+    }
+}
+
+/// How much the coach says aloud.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Talk {
+    /// Each callout, as a crew would call it; its reasons are in the caption and the subtitles. The default.
+    #[default]
+    Brief,
+    /// Each callout and its reasons.
+    Full,
+    /// Nothing said: the captions and the subtitles carry the coach, over the aircraft's own sound.
+    Off,
+}
+
+impl Talk {
+    pub fn parse(s: &str) -> Option<Talk> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "brief" | "short" | "callouts" => Some(Talk::Brief),
+            "full" | "all" | "long" => Some(Talk::Full),
+            "off" | "none" | "silent" | "mute" => Some(Talk::Off),
+            _ => None,
+        }
+    }
+
+    pub fn arg(self) -> &'static str {
+        match self {
+            Talk::Brief => "brief",
+            Talk::Full => "full",
+            Talk::Off => "off",
+        }
+    }
+}
+
+/// What a video without narration keeps up beside the coach's callout: what comes
+/// next, and what the pilot should have in mind here. From the flight's own state:
+/// the next fix and its restriction, the minimums, the trainer's speeds and
+/// configuration (`Schedule`), never a figure of its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Thoughts {
+    pub next: Option<String>,
+    pub think: Option<String>,
+}
+
+/// Height above the runway from which the approach should be stable, ft.
+const STABLE_FT: f64 = 1000.0;
+
+pub fn thoughts(plan: &crate::approachplan::ApproachPlan, s: &crate::approachfly::Schedule, p: &crate::approachfly::Progress, alt_ft: f64) -> Thoughts {
+    use crate::approachfly::{MinimumsKind, Phase};
+    use crate::i18n::tr;
+    let kt = |v: f64| format!("{:.0}", v);
+    let ft = |v: f64| format!("{:.0}", (v / 10.0).round() * 10.0);
+    let flaps = |notch: u8| format!("{:.0}", s.flap_deg.get(notch as usize).copied().unwrap_or(0.0));
+    let nm = |v: f64| format!("{:.1}", v.max(0.0));
+    // the next fix, with its restriction if that is the next one ahead.
+    let fix_line = || {
+        let (f, d) = (p.fix.as_ref()?, p.to_fix_nm?);
+        Some(match p.window.next.as_ref().filter(|n| &n.fix == f) {
+            Some(n) => t!("video.next_fix_alt", fix = f.as_str(), nm = nm(d), alt = crate::approachcoach::alt_text(n.rule)),
+            None => t!("video.next_fix", fix = f.as_str(), nm = nm(d)),
+        })
+    };
+    let kind = match p.minimums.kind {
+        MinimumsKind::Decision => tr("coach.da"),
+        MinimumsKind::Descent => tr("coach.mda"),
+    };
+    // (no distance: the flyer's measure along the procedure stops at the minimums)
+    let threshold = || match &plan.runway {
+        Some(r) => t!("video.next_runway", rwy = r.as_str()),
+        None => tr("video.next_airport").to_string(),
+    };
+    let above_rwy = plan.final_app.runway.as_ref().map(|r| alt_ft - r.elev_ft);
+    let (next, think) = match p.phase {
+        Phase::Inbound => (
+            fix_line(),
+            Some(if s.retractable_gear {
+                t!("video.think_inbound_gear", alt = ft(p.target_ft), kt = kt(p.target_kt), flaps = flaps(p.want_flaps), gear = tr(if p.want_gear { "video.gear_down" } else { "video.gear_up" }))
+            } else {
+                t!("video.think_inbound", alt = ft(p.target_ft), kt = kt(p.target_kt), flaps = flaps(p.want_flaps))
+            }),
+        ),
+        Phase::Final => {
+            let to_go = alt_ft - p.minimums.ft;
+            let think = if to_go <= 100.0 {
+                tr(if p.minimums.kind == MinimumsKind::Decision { "video.think_da" } else { "video.think_mda" }).to_string()
+            } else if above_rwy.is_some_and(|h| h <= STABLE_FT) {
+                t!("video.think_stable", kt = kt(s.final_kt), flaps = flaps(s.landing_flaps))
+            } else {
+                t!("video.think_final", kt = kt(s.final_kt))
+            };
+            (Some(t!("video.next_minimums", kind = kind, ft = kt(p.minimums.ft), to = ft(to_go.max(0.0)))), Some(think))
+        }
+        Phase::Landing => (Some(threshold()), Some(t!("video.think_landing", kt = kt(s.final_kt)))),
+        Phase::Rollout => (None, Some(tr("video.think_rollout").to_string())),
+        Phase::GoAround => (fix_line(), Some(t!("video.think_go_around", flaps = flaps(s.go_around_flaps), kt = kt(s.ga_kt)))),
+        Phase::Missed => (fix_line(), Some(t!("video.think_missed", kt = kt(s.climb_kt), alt = ft(p.target_ft)))),
+        Phase::Holding => (p.fix.as_ref().map(|f| t!("video.next_hold", fix = f.as_str())), Some(t!("video.think_hold", kt = kt(p.target_kt), alt = ft(p.target_ft)))),
+        Phase::Done => (None, None),
+    };
+    Thoughts { next, think }
+}
+
+/// How long a changed line's label stays lit, s of video.
+const PANEL_LIT_S: f64 = 2.5;
+
+/// What a NEXT line is about, without its running distance: its fix or its kind.
+fn next_subject(s: &str) -> &str {
+    s.split(|c: char| c.is_ascii_digit()).next().unwrap_or(s)
+}
+
 /// What is drawn over the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overlays {
@@ -194,6 +352,12 @@ pub struct Opts {
     /// ffmpeg, if not on the PATH.
     #[serde(default)]
     pub ffmpeg: Option<PathBuf>,
+    /// The picture's quality against the file's size (`best`, `high`, `compact`).
+    #[serde(default)]
+    pub picture: Picture,
+    /// How much the coach says aloud (`brief`, `full`).
+    #[serde(default)]
+    pub talk: Talk,
 }
 
 fn ultra() -> String {
@@ -206,7 +370,7 @@ fn tile_timeout() -> f64 {
 
 impl Opts {
     pub fn new(out: PathBuf) -> Opts {
-        Opts { out, width: 1920, height: 1080, fps: 30, overlays: Overlays::training(), view: View::Cockpit, head_motion: false, max_seconds: None, quality: ultra(), tile_timeout_s: TILE_TIMEOUT_S, ffmpeg: None }
+        Opts { out, width: 1920, height: 1080, fps: 30, overlays: Overlays::training(), view: View::Cockpit, head_motion: false, max_seconds: None, quality: ultra(), tile_timeout_s: TILE_TIMEOUT_S, ffmpeg: None, picture: Picture::default(), talk: Talk::default() }
     }
 
     pub fn dt(&self) -> f64 {
@@ -304,6 +468,8 @@ impl Job {
         push("--video-view", v.view.arg().into());
         push("--graphics", v.quality.clone());
         push("--video-tile-timeout", fmt_num(v.tile_timeout_s));
+        push("--video-quality", v.picture.arg().into());
+        push("--video-narration", v.talk.arg().into());
         if let Some(s) = v.max_seconds {
             push("--video-max-seconds", fmt_num(s));
         }
@@ -802,12 +968,13 @@ impl Encoder {
         ENCODERS.iter().find(|e| e.0 == self).map_or("libx264", |e| e.1)
     }
 
-    /// Its options: x264 by quality, the others by bit rate (about 0.15 bit a pixel).
-    pub fn args(self, w: u32, h: u32, fps: u32) -> Vec<String> {
-        let kbps = ((w as f64 * h as f64 * fps as f64 * 0.15) / 1000.0).round().max(1500.0) as u64;
+    /// Its options: x264 by quality, the others by bit rate (0.15 bit a pixel at the best).
+    pub fn args(self, w: u32, h: u32, fps: u32, q: Picture) -> Vec<String> {
+        let kbps = ((w as f64 * h as f64 * fps as f64 * q.bits_per_pixel()) / 1000.0).round().max(1500.0 * q.bits_per_pixel() / 0.15) as u64;
+        let crf = q.crf().to_string();
         let mut a: Vec<String> = vec!["-c:v".into(), self.name().into()];
         match self {
-            Encoder::X264 => a.extend(["-preset", "medium", "-crf", "18", "-tune", "film", "-profile:v", "high"].map(String::from)),
+            Encoder::X264 => a.extend(["-preset", "medium", "-crf", crf.as_str(), "-tune", "film", "-profile:v", "high"].map(String::from)),
             _ => a.extend(["-b:v".to_string(), format!("{kbps}k"), "-maxrate".into(), format!("{}k", kbps * 3 / 2), "-bufsize".into(), format!("{}k", kbps * 2)]),
         }
         a.extend(["-g".to_string(), (fps * 2).to_string()]);
@@ -843,10 +1010,10 @@ pub fn find_ffmpeg(given: Option<&Path>) -> Option<PathBuf> {
 pub const NO_FFMPEG: &str = "ffmpeg was not found on the PATH. Install it (Windows: winget install ffmpeg; macOS: brew install ffmpeg; Linux: your package manager, e.g. apt install ffmpeg or dnf install ffmpeg) or pass --ffmpeg PATH.";
 
 /// The arguments that turn raw RGB frames on standard input into an H.264 file (no sound yet).
-pub fn encode_args(enc: Encoder, w: u32, h: u32, fps: u32, out: &Path) -> Vec<String> {
+pub fn encode_args(enc: Encoder, w: u32, h: u32, fps: u32, q: Picture, out: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"].map(String::from).into();
     a.extend(["-video_size".to_string(), format!("{w}x{h}"), "-framerate".into(), fps.to_string(), "-i".into(), "-".into(), "-an".into()]);
-    a.extend(enc.args(w, h, fps));
+    a.extend(enc.args(w, h, fps, q));
     a.extend(["-pix_fmt", "yuv420p"].map(String::from));
     a.push(out.to_string_lossy().into_owned());
     a
@@ -862,6 +1029,7 @@ pub struct MuxIn<'a> {
     pub images: Option<u32>,
     pub enc: Encoder,
     pub size: (u32, u32),
+    pub picture: Picture,
 }
 
 /// The arguments that put the picture, the sound, the subtitles and the
@@ -897,7 +1065,7 @@ pub fn mux_args(m: &MuxIn, out: &Path) -> Vec<String> {
     a.extend(["-map_metadata".to_string(), meta.to_string(), "-map_chapters".into(), meta.to_string()]);
     match m.images {
         Some(fps) => {
-            a.extend(m.enc.args(m.size.0, m.size.1, fps));
+            a.extend(m.enc.args(m.size.0, m.size.1, fps, m.picture));
             a.extend(["-pix_fmt", "yuv420p"].map(String::from));
         }
         None => a.extend(["-c:v", "copy"].map(String::from)),
@@ -1142,6 +1310,9 @@ pub(crate) struct Recorder {
     said: Vec<(f64, f64, String)>,
     busy_until: f64,
     voice_note: Option<String>,
+    /// the standing panel's NEXT and THINK lines as last drawn, and when each changed (s of video)
+    panel: (Option<String>, Option<String>),
+    panel_at: (f64, f64),
     /// the frame at which the flight ended
     ended_at: Option<u64>,
     missing: Vec<String>,
@@ -1154,7 +1325,7 @@ pub(crate) struct Recorder {
 impl Recorder {
     pub fn new(opts: Opts) -> Recorder {
         let parts = parts_dir(&opts.out);
-        Recorder { gate: TileGate::new(opts.tile_timeout_s), opts, stage: Stage::Waiting, frame: 0, hold: false, grab: false, parts, sink: None, wav: None, ffmpeg: None, encoder: None, clock: Vec::new(), started: std::time::Instant::now(), last_kept: None, kept_s: 0.0, last_progress: std::time::Instant::now(), said: Vec::new(), busy_until: 0.0, voice_note: None, ended_at: None, missing: Vec::new(), look: 0.0, shot: View::Cockpit, error: None }
+        Recorder { gate: TileGate::new(opts.tile_timeout_s), opts, stage: Stage::Waiting, frame: 0, hold: false, grab: false, parts, sink: None, wav: None, ffmpeg: None, encoder: None, clock: Vec::new(), started: std::time::Instant::now(), last_kept: None, kept_s: 0.0, last_progress: std::time::Instant::now(), said: Vec::new(), busy_until: 0.0, voice_note: None, panel: (None, None), panel_at: (f64::NEG_INFINITY, f64::NEG_INFINITY), ended_at: None, missing: Vec::new(), look: 0.0, shot: View::Cockpit, error: None }
     }
 
     /// Seconds of video so far.
@@ -1189,7 +1360,7 @@ impl Recorder {
         self.sink = Some(match (&self.ffmpeg, self.encoder) {
             (Some(f), Some(enc)) => {
                 let file = self.parts.join("video.mp4");
-                let mut child = Command::new(f).args(encode_args(enc, w, h, fps, &file)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().map_err(|e| format!("{}: {e}", f.display()))?;
+                let mut child = Command::new(f).args(encode_args(enc, w, h, fps, self.opts.picture, &file)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().map_err(|e| format!("{}: {e}", f.display()))?;
                 let stdin = child.stdin.take().ok_or("ffmpeg took no input")?;
                 Sink::Ffmpeg { child, stdin, file }
             }
@@ -1471,6 +1642,10 @@ impl crate::Game {
     pub(crate) fn video_speak(&mut self, c: &crate::approachcoach::Callout) {
         use crate::atc::tts::{Tts, COACH_VOICE};
         let Some(v) = self.video.as_mut() else { return };
+        // (asked for silent: nothing is missing, so no note)
+        if v.opts.talk == Talk::Off {
+            return;
+        }
         if crate::i18n::locale() != "en" {
             v.voice_note.get_or_insert_with(|| "the coach's voice speaks English only: with captions in another language the narration is left silent".into());
             return;
@@ -1479,7 +1654,7 @@ impl crate::Game {
             v.voice_note.get_or_insert_with(|| "the voice pack is not installed (Settings, Sound, ATC voices, or --atc-install): the narration is silent; the captions and subtitles carry it".into());
             return;
         }
-        let text = c.spoken();
+        let text = if v.opts.talk == Talk::Brief { c.spoken_brief() } else { c.spoken() };
         match Tts::get().say(&text, COACH_VOICE, 1.0).recv_timeout(std::time::Duration::from_secs(90)) {
             Ok(Ok(s)) => {
                 let secs = s.samples.len() as f64 / s.rate.max(1) as f64;
@@ -1574,7 +1749,7 @@ impl crate::Game {
                     }
                     let ff = v.ffmpeg.clone().ok_or("no ffmpeg")?;
                     let enc = v.encoder.unwrap_or(Encoder::X264);
-                    let args = mux_args(&MuxIn { video: &file, audio: Some(&audio), subs, meta: &meta, images: None, enc, size: (v.opts.width, v.opts.height) }, &v.opts.out);
+                    let args = mux_args(&MuxIn { video: &file, audio: Some(&audio), subs, meta: &meta, images: None, enc, size: (v.opts.width, v.opts.height), picture: v.opts.picture }, &v.opts.out);
                     let st = Command::new(&ff).args(&args).stdin(Stdio::null()).status().map_err(|e| e.to_string())?;
                     if !st.success() {
                         return Err(format!("ffmpeg could not put the video together ({st})"));
@@ -1591,7 +1766,7 @@ impl crate::Game {
                     let rel = |p: &Path| keep.join(p.strip_prefix(&v.parts).unwrap_or(p));
                     let pattern = rel(&dir).join("f%06d.jpg");
                     let (a, s, mt) = (rel(&audio), subs.map(|_| srt_p.clone()), rel(&meta));
-                    let args = mux_args(&MuxIn { video: &pattern, audio: Some(&a), subs: s.as_deref(), meta: &mt, images: Some(v.opts.fps), enc: Encoder::X264, size: (v.opts.width, v.opts.height) }, &v.opts.out);
+                    let args = mux_args(&MuxIn { video: &pattern, audio: Some(&a), subs: s.as_deref(), meta: &mt, images: Some(v.opts.fps), enc: Encoder::X264, size: (v.opts.width, v.opts.height), picture: v.opts.picture }, &v.opts.out);
                     let cmd = shown_command("ffmpeg", &args);
                     let _ = std::fs::write(keep.join("make-video.txt"), format!("{NO_FFMPEG}\n\nThen, to make the MP4:\n\n{cmd}\n"));
                     sum.ffmpeg_command = Some(cmd);
@@ -1638,23 +1813,81 @@ impl crate::Game {
             Some(c) => t!("video.notice_line", cycle = c.ident.as_str()),
             None => tr("video.notice_line_generated").to_string(),
         };
-        // the captions: the coach's card at the bottom, as a lower third.
-        if o.coach {
+        // the captions: the coach's card at the left, under the profile strip, clear of
+        // the instrument panel and of the runway ahead.
+        if o.coach && v.opts.talk == Talk::Off {
+            // no voice: a standing panel in the caption's place. NOW is the coach's last
+            // callout, kept up until the next; NEXT and THINK come from the flight itself
+            // (`thoughts`), so that there is always something to read where the voice was.
+            let p = ses.flyer.progress();
+            let th = thoughts(plan, &ses.flyer.schedule, &p, crate::approachcoach::aircraft_of(&self.plane).alt_ft);
+            let fresh = ses.coach.current().map(|(c, age)| (c.id, age));
+            let last = ses.coach.log().last().map(|s| &s.callout);
+            let sw = (screen.width() * 0.32).clamp(320.0, 480.0);
+            let top = if o.profile { 12.0 + (sw * 0.34).clamp(116.0, 150.0) + 26.0 } else { 12.0 };
+            let w = sw - 28.0;
+            // (a line that has just changed has its label lit for a moment)
+            let lit = |since: f64| if t - since < PANEL_LIT_S { menu::ACCENT } else { Color32::from_gray(150) };
+            let changed = (if th.next.as_deref().map(next_subject) != v.panel.0.as_deref().map(next_subject) { t } else { v.panel_at.0 }, if th.think != v.panel.1 { t } else { v.panel_at.1 });
+            if title_alpha(t) < 1.0 && (last.is_some() || th.next.is_some() || th.think.is_some()) {
+                egui::Area::new(egui::Id::unique("video_panel")).anchor(Align2::LEFT_TOP, [14.0, top]).interactable(false).show(ctx, |ui| {
+                    egui::Frame::new().fill(Color32::from_black_alpha(165)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+                        ui.set_width(w);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        let label = |ui: &mut egui::Ui, key: &str, col: Color32| {
+                            ui.label(RichText::new(tr(key)).font(menu::semibold(13.0)).color(col));
+                        };
+                        if let Some(c) = last {
+                            let is_fresh = fresh.is_some_and(|(id, _)| id == c.id);
+                            let col = match c.priority {
+                                crate::approachcoach::Priority::Urgent => menu::ACCENT,
+                                _ => Color32::WHITE,
+                            };
+                            label(ui, "video.panel_now", if is_fresh { menu::ACCENT } else { Color32::from_gray(150) });
+                            ui.add(egui::Label::new(RichText::new(c.text()).font(menu::medium(23.0)).color(col)).wrap());
+                            // (its reasons while it is new: afterwards the line alone)
+                            if is_fresh {
+                                for line in c.why_text() {
+                                    ui.add(egui::Label::new(RichText::new(line).font(menu::medium(16.0)).color(Color32::from_gray(205))).wrap());
+                                }
+                            }
+                            ui.add_space(7.0);
+                        }
+                        if let Some(n) = &th.next {
+                            label(ui, "video.panel_next", lit(changed.0));
+                            ui.add(egui::Label::new(RichText::new(n).font(menu::medium(19.0)).color(Color32::WHITE)).wrap());
+                            ui.add_space(7.0);
+                        }
+                        if let Some(k) = &th.think {
+                            label(ui, "video.panel_think", lit(changed.1));
+                            ui.add(egui::Label::new(RichText::new(k).font(menu::medium(19.0)).color(Color32::WHITE)).wrap());
+                        }
+                    });
+                });
+            }
+            if let Some(v) = self.video.as_mut() {
+                v.panel = (th.next, th.think);
+                v.panel_at = changed;
+            }
+        } else if o.coach {
             if let Some((c, age)) = ses.coach.current() {
                 let fade = (age / 0.3).clamp(0.0, 1.0) as f32;
-                let w = (screen.width() * 0.62).min(1180.0);
-                egui::Area::new(egui::Id::unique("video_caption")).anchor(Align2::CENTER_BOTTOM, [0.0, -screen.height() * 0.06]).interactable(false).show(ctx, |ui| {
+                // (the strip's own width and height: approachview.rs)
+                let sw = (screen.width() * 0.32).clamp(320.0, 480.0);
+                let top = if o.profile { 12.0 + (sw * 0.34).clamp(116.0, 150.0) + 26.0 } else { 12.0 };
+                let w = sw - 28.0;
+                egui::Area::new(egui::Id::unique("video_caption")).anchor(Align2::LEFT_TOP, [14.0, top]).interactable(false).show(ctx, |ui| {
                     ui.multiply_opacity(fade);
-                    egui::Frame::new().fill(Color32::from_black_alpha(165)).corner_radius(8).inner_margin(egui::Margin::symmetric(22, 14)).show(ui, |ui| {
-                        ui.set_max_width(w);
+                    egui::Frame::new().fill(Color32::from_black_alpha(165)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+                        ui.set_width(w);
                         ui.spacing_mut().item_spacing.y = 6.0;
                         let col = match c.priority {
                             crate::approachcoach::Priority::Urgent => menu::ACCENT,
                             _ => Color32::WHITE,
                         };
-                        ui.add(egui::Label::new(RichText::new(c.text()).font(menu::medium(30.0)).color(col)).wrap());
+                        ui.add(egui::Label::new(RichText::new(c.text()).font(menu::medium(25.0)).color(col)).wrap());
                         for line in c.why_text() {
-                            ui.add(egui::Label::new(RichText::new(line).font(menu::medium(21.0)).color(Color32::from_gray(205))).wrap());
+                            ui.add(egui::Label::new(RichText::new(line).font(menu::medium(18.0)).color(Color32::from_gray(205))).wrap());
                         }
                     });
                 });
@@ -2284,13 +2517,19 @@ mod tests {
         assert_eq!(choose_encoder(list), Some(Encoder::X264));
         assert_eq!(choose_encoder(" V....D h264_mf   H264 via MediaFoundation\n"), Some(Encoder::MediaFoundation));
         assert_eq!(choose_encoder(" A....D aac  AAC\n V....D libx264rgb  x264 RGB"), None);
-        let a = encode_args(Encoder::X264, 1280, 720, 30, Path::new("/t/v.mp4"));
+        let a = encode_args(Encoder::X264, 1280, 720, 30, Picture::High, Path::new("/t/v.mp4"));
         let has = |a: &[String], k: &str, v: &str| a.windows(2).any(|w| w[0] == k && w[1] == v);
         assert!(has(&a, "-video_size", "1280x720") && has(&a, "-pix_fmt", "yuv420p") && has(&a, "-c:v", "libx264") && has(&a, "-i", "-"));
         assert_eq!(a.last().unwrap(), "/t/v.mp4");
-        let b = Encoder::OpenH264.args(1920, 1080, 30);
+        assert!(has(&a, "-crf", "21"), "{a:?}");
+        let b = Encoder::OpenH264.args(1920, 1080, 30, Picture::Best);
         assert!(has(&b, "-b:v", "9331k"), "{b:?}");
-        let m = mux_args(&MuxIn { video: Path::new("/t/v.mp4"), audio: Some(Path::new("/t/a.wav")), subs: Some(Path::new("/t/s.srt")), meta: Path::new("/t/m.txt"), images: None, enc: Encoder::X264, size: (1280, 720) }, Path::new("/o/K S.mp4"));
+        // a smaller file on request: by quality with x264, by bit rate with the others
+        assert!(has(&Encoder::X264.args(1920, 1080, 30, Picture::Compact), "-crf", "25") && has(&Encoder::OpenH264.args(1920, 1080, 30, Picture::High), "-b:v", "6221k"));
+        assert_eq!((Picture::parse("Small"), Picture::parse("best"), Picture::parse("4k"), Picture::default().arg()), (Some(Picture::Compact), Some(Picture::Best), None, "high"));
+        assert_eq!((Talk::parse("Full"), Talk::parse("callouts"), Talk::parse("quiet"), Talk::default().arg()), (Some(Talk::Full), Some(Talk::Brief), None, "brief"));
+        assert_eq!((Talk::parse("off"), Talk::parse("None"), Talk::Off.arg()), (Some(Talk::Off), Some(Talk::Off), "off"));
+        let m = mux_args(&MuxIn { video: Path::new("/t/v.mp4"), audio: Some(Path::new("/t/a.wav")), subs: Some(Path::new("/t/s.srt")), meta: Path::new("/t/m.txt"), images: None, enc: Encoder::X264, size: (1280, 720), picture: Picture::High }, Path::new("/o/K S.mp4"));
         assert!(has(&m, "-map", "1:a:0") && has(&m, "-map", "2:s:0") && has(&m, "-map_chapters", "3") && has(&m, "-c:v", "copy") && has(&m, "-c:s", "mov_text") && has(&m, "-movflags", "+faststart"));
         let fi = m.iter().position(|x| x == "ffmetadata").unwrap();
         assert_eq!((m[fi - 1].as_str(), m[fi + 1].as_str(), m[fi + 2].as_str()), ("-f", "-i", "/t/m.txt"));
@@ -2298,10 +2537,46 @@ mod tests {
         // the video not cut short where the captions end
         assert!(!m.iter().any(|x| x == "-shortest"));
         // from images, with no sound: encoded here, chapters still.
-        let m = mux_args(&MuxIn { video: Path::new("f%06d.jpg"), audio: None, subs: None, meta: Path::new("m.txt"), images: Some(24), enc: Encoder::X264, size: (1280, 720) }, Path::new("o.mp4"));
+        let m = mux_args(&MuxIn { video: Path::new("f%06d.jpg"), audio: None, subs: None, meta: Path::new("m.txt"), images: Some(24), enc: Encoder::X264, size: (1280, 720), picture: Picture::Best }, Path::new("o.mp4"));
         assert!(has(&m, "-framerate", "24") && has(&m, "-map_chapters", "1") && has(&m, "-crf", "18") && !m.contains(&"aac".to_string()));
         assert_eq!(shown_command("ffmpeg", &["-i".into(), "a b.wav".into(), "x".into()]), "ffmpeg -i \"a b.wav\" x");
         let p = std::ffi::OsString::from("/nonexistent-a:/nonexistent-b");
         assert_eq!(find_in(&p, &["ffmpeg"]), None);
+    }
+
+    /// The standing panel of a video without narration: each phase has its next thing and
+    /// its thought, in the flight's own figures.
+    #[test]
+    fn the_silent_panel_says_what_is_next_and_what_to_think() {
+        use crate::approachfly::tests::{fly_with, Case};
+        use crate::approachfly::{Ending, Phase};
+        let r = fly_with(Case { apt: "KOCF", app: "I36", trans: Some("CUSAB"), key: "c172", ending: Ending::Land, minimums: None, wind: None }, 3600.0, |_, _| {});
+        let (plan, s) = (&r.fl.plan, &r.fl.schedule);
+        let mut p = r.fl.progress();
+        let faf = plan.legs.iter().position(|l| l.fix.as_deref() == Some("FIBUS")).unwrap();
+        // inbound to the final approach fix: the fix, its distance and its altitude; the height, speed and configuration to hold.
+        (p.phase, p.leg, p.fix, p.to_fix_nm, p.target_ft, p.target_kt, p.want_flaps, p.want_gear) = (Phase::Inbound, faf, Some("FIBUS".into()), Some(2.14), 1700.0, 85.0, 1, true);
+        p.along_nm = plan.fix_along_nm(faf).unwrap() - 2.14;
+        p.window = plan.window(p.along_nm);
+        let t = thoughts(plan, s, &p, 1700.0);
+        assert!(t.next.as_deref().is_some_and(|n| n.starts_with("FIBUS in 2.1 nm, at")), "{t:?}");
+        assert_eq!(t.think.as_deref(), Some("Hold 1700 ft and 85 kt. Flaps 10°, gear down."));
+        // on the final, high: the minimums and what is left to them; then the stable check; then the decision.
+        p.phase = Phase::Final;
+        let (da, kt) = (p.minimums.ft, s.final_kt);
+        let t = thoughts(plan, s, &p, 1500.0);
+        assert_eq!(t.next, Some(format!("DA {da:.0} ft: {:.0} ft to go", ((1500.0 - da) / 10.0).round() * 10.0)));
+        assert_eq!(t.think, Some(format!("On the path at {kt:.0} kt. Be stable by 1,000 ft above the runway.")));
+        assert!(thoughts(plan, s, &p, 700.0).think.unwrap().starts_with("Stable?"));
+        assert!(thoughts(plan, s, &p, da + 60.0).think.unwrap().starts_with("At minimums"));
+        // visual, the roll, and the end.
+        p.phase = Phase::Landing;
+        assert!(thoughts(plan, s, &p, 150.0).next.unwrap().starts_with("Touch down on runway 36"));
+        p.phase = Phase::Rollout;
+        assert_eq!(thoughts(plan, s, &p, 80.0), Thoughts { next: None, think: Some("Keep straight on the centreline. Brake gently.".into()) });
+        p.phase = Phase::Done;
+        assert_eq!(thoughts(plan, s, &p, 80.0), Thoughts::default());
+        // (the running distance does not count as a change of subject)
+        assert_eq!(next_subject("FIBUS in 2.1 nm, at 1700 ft"), next_subject("FIBUS in 1.9 nm, at 1700 ft"));
     }
 }
