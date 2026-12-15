@@ -1514,6 +1514,13 @@ impl crate::Game {
         self.video.as_ref()?.face_view()
     }
 
+    /// Whether this frame of a video is a moment drawn again with simulated time
+    /// held still: a 360° video's views after the first (all six are of the
+    /// same moment), or a frame waiting for the scenery.
+    pub(crate) fn video_still(&self) -> bool {
+        self.video.as_ref().is_some_and(|v| v.stage == Stage::Rolling && (v.hold || v.face > 0))
+    }
+
     /// The coach's clock now, as the coach reads it (approachcoach.rs `coach_frame`).
     fn coach_clock(&self) -> Option<f64> {
         let ses = self.trainer.as_ref()?;
