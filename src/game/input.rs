@@ -2,6 +2,21 @@
 
 use crate::*;
 
+/// A flying key's deflection for this frame. `want` is the key as held (-1, 0 or 1), `v` how far it had got.
+/// At full sensitivity (1) the key is all or nothing, as it always was. Below, a press starts at half the
+/// sensitivity and grows to full deflection over `0.8 * (1 / sens - 1)` seconds (0.8 s at 0.5, 2.4 s at 0.25),
+/// so a tap is a small input; letting go, or pressing the other way, starts again from the centre.
+pub(crate) fn key_ramp(v: &mut f64, want: f64, sens: f64, dt: f64) -> f64 {
+    if sens >= 1.0 || want == 0.0 {
+        *v = want;
+        return want;
+    }
+    let start = 0.5 * sens;
+    let full = 0.8 * (1.0 / sens - 1.0);
+    *v = if *v * want <= 0.0 { want * start } else { want * (v.abs() + (1.0 - start) * dt.max(0.0) / full).min(1.0) };
+    *v
+}
+
 impl Game {
     pub(crate) fn controls(&mut self, dt: f64) -> Controls {
         self.mouse_holds();
@@ -22,6 +37,11 @@ impl Game {
             reheat_set: None,
             starter: k(KeyCode::KeyO),
         };
+        // The keys' pitch, roll and rudder: all or nothing as pressed, built up while held below full sensitivity.
+        let sens = self.key_sens;
+        c.pitch = key_ramp(&mut self.key_ramp[0], c.pitch, sens, dt);
+        c.roll = key_ramp(&mut self.key_ramp[1], c.roll, sens, dt);
+        c.yaw = key_ramp(&mut self.key_ramp[2], c.yaw, sens, dt);
         let mix = ax(k(KeyCode::PageUp), k(KeyCode::PageDown));
         if mix != 0.0 && !self.spec.is_jet() {
             self.plane.mixture = (self.plane.mixture + mix * 0.5 * dt).clamp(0.0, 1.0);
@@ -1260,5 +1280,44 @@ impl Game {
             resp.request_focus();
             self.pad_home = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod key_ramp_tests {
+    use super::key_ramp;
+
+    /// At full sensitivity the keys are what they always were: all or nothing.
+    #[test]
+    fn full_sensitivity_is_all_or_nothing() {
+        let mut v = 0.0;
+        assert_eq!(key_ramp(&mut v, 1.0, 1.0, 0.016), 1.0);
+        assert_eq!(key_ramp(&mut v, -1.0, 1.0, 0.016), -1.0);
+        assert_eq!(key_ramp(&mut v, 0.0, 1.0, 0.016), 0.0);
+    }
+
+    /// Below it a tap is a small input, a held key reaches full deflection in the stated time,
+    /// and letting go or reversing starts again from the centre.
+    #[test]
+    fn a_held_key_builds_up() {
+        let (sens, dt) = (0.5, 0.01);
+        let mut v = 0.0;
+        assert_eq!(key_ramp(&mut v, 1.0, sens, dt), 0.25);
+        // a 0.1 s tap stays well short of full deflection.
+        for _ in 0..10 {
+            key_ramp(&mut v, 1.0, sens, dt);
+        }
+        assert!(v > 0.25 && v < 0.4, "{v}");
+        // full after 0.8 s, and no further.
+        for _ in 0..75 {
+            key_ramp(&mut v, 1.0, sens, dt);
+        }
+        assert_eq!(v, 1.0);
+        // the other way: from the centre again, with the other sign.
+        assert_eq!(key_ramp(&mut v, -1.0, sens, dt), -0.25);
+        assert_eq!(key_ramp(&mut v, 0.0, sens, dt), 0.0);
+        assert_eq!(key_ramp(&mut v, 1.0, sens, dt), 0.25);
+        // a long frame cannot overshoot.
+        assert_eq!(key_ramp(&mut v, 1.0, 0.25, 10.0), 1.0);
     }
 }

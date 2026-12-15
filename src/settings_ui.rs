@@ -806,6 +806,11 @@ impl Game {
                 ui.add(egui::Slider::new(&mut self.look_sens, 0.25..=3.0).logarithmic(true).custom_formatter(|v, _| format!("{v:.2}×")));
             });
         });
+        card(ui, t!("menu.keyboard"), |ui| {
+            row_help(ui, t!("settings.keyboard_sensitivity"), t!("settings.keyboard_sensitivity_hint"), |ui| {
+                ui.add(egui::Slider::new(&mut self.key_sens, 0.25..=1.0).custom_formatter(|v, _| format!("{v:.2}×")));
+            });
+        });
         card(ui, t!("settings.connected_devices"), |ui| self.binds_devices(ui));
         // One search over every bindings table below (and the key reference).
         let words = menu::search_box(ui, "bindings", t!("menu.search_bindings"), ui.available_width().min(460.0));
