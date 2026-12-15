@@ -211,7 +211,14 @@ fn quad(a: vec2f, b: vec2f, c: vec2f, d: vec2f) -> array<vec2f, 5> { return arra
 fn window(p: vec3f) -> f32 {
   if (kind() == 1u) { return window747(p); }
   if (kind() == 10u) { return window_bonanza(p); }
-  if (kind() == 17u) { return window_pa28(p); }
+  // The Archer's windows (window_pa28), in its specialised shader only, as the
+  // A380's (see relief320): in the generic one, which draws it only until that is
+  // built or as another player's, its code took the pixel shader past what the
+  // Windows CI's WARP survives (device lost). That one cuts none (its glass: tex_glass).
+  if (kind() == 17u) {
+    if (KIND == 17u) { return window_pa28(p); }
+    return 1.0;
+  }
   // C-130: the flight deck's windows cut in the nose skin (c130::dims::window).
   if (kind() == 11u) { return window_c130(p); }
   // A380: the flight deck's windows cut in the nose skin (a380::dims::window,
@@ -384,7 +391,12 @@ fn livery(L: vec3f, aa: f32, pt: u32) -> vec3f {
   if (kind() == 1u) { return livery747(L, aa, pt); }
   if (kind() == 8u) { return livery_dr400(L, aa, pt); }
   if (kind() == 10u) { return livery_bonanza(L, aa, pt); }
-  if (kind() == 17u) { return livery_pa28(L, aa, pt); }
+  // (The Archer's schemes in its specialised shader only, see window_pa28 above; the
+  // generic one paints it in the scheme's main colour.)
+  if (kind() == 17u) {
+    if (KIND == 17u) { return livery_pa28(L, aa, pt); }
+    return select(WHITE_PAINT, PT.b.rgb, livery_style() > 0u);
+  }
   // C-130: its own scheme (livery_c130).
   if (kind() == 11u) { return livery_c130(L, aa, pt); }
   // A380: its own schemes (livery_a380, skin380.wgsl), in its specialised shader
@@ -534,7 +546,11 @@ fn weather(L: vec3f, N: vec3f, base: vec3f) -> vec4f {
   if (kind() == 1u) { return weather747(L, N, c, belly, n); }
   if (kind() == 8u) { return weather_dr400(L, N, c, belly); }
   if (kind() == 10u) { return weather_bonanza(L, N, c, belly); }
-  if (kind() == 17u) { return weather_pa28(L, N, c, belly); }
+  // (The Archer's in its specialised shader only, see window_pa28.)
+  if (kind() == 17u) {
+    if (KIND == 17u) { return weather_pa28(L, N, c, belly); }
+    return vec4f(c, 0.0);
+  }
   // C-130: exhaust soot under the wings, oil, hydraulic grime (weather_c130; not the Cessna's).
   if (kind() == 11u) { return weather_c130(L, N, c, belly, n); }
   // A380: soot behind the Trents, gear bay and drain stains (weather_a380, skin380.wgsl;
@@ -767,7 +783,11 @@ fn relief(pt: u32, uv: vec2f, L: vec3f, Nl: vec3f, px: f32) -> vec3f {
   // The Bonanza: flush-riveted aluminium (its cabin keeps the shared patterns below).
   if (kind() == 10u && pt <= 6u) { return relief_bonanza(pt, uv, L, Nl, px); }
   // The Archer: riveted aluminium, glassfibre cowl and fairings, beaded control surfaces.
-  if (kind() == 17u && pt <= 6u) { return relief_pa28(pt, uv, L, Nl, px); }
+  // (In its specialised shader only, see window_pa28.)
+  if (kind() == 17u && pt <= 6u) {
+    if (KIND == 17u) { return relief_pa28(pt, uv, L, Nl, px); }
+    return vec3f(0.0);
+  }
   // C-130: its own panel lines and rivets (relief_c130; not the Cessna's).
   if (kind() == 11u && (pt <= 6u || pt == P_NACELLE)) { return relief_c130(pt, L, Nl, px); }
   // A380: its own panel lines and fasteners (relief_a380, skin380.wgsl; not the
@@ -2899,7 +2919,8 @@ fn surface(in: VOut) -> Shaded {
         rough = mix(rough, 0.85, wk);
         spec_k = mix(spec_k, 0.5, wk);
       }
-      if (kind() == 17u && id == 1u) {
+      if (KIND == 17u && id == 1u) {
+        // (in its specialised shader only, see window_pa28)
         // The Archer's metallic paint (pa28::LIVERIES): flake under a clear coat.
         let mk = pa28_metallic();
         metal = 0.55 * mk;
