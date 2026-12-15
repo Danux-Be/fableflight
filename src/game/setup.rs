@@ -61,6 +61,16 @@ impl Game {
         if let Some(sc) = args.render_scale {
             gfx.scale = sc;
         }
+        if args.video.as_ref().is_some_and(|v| v.view == approachvideo::View::Sphere) {
+            // A 360° video draws six views a frame, one after another: nothing may
+            // be carried from one frame into the next (the temporal anti-aliasing,
+            // a temporal upscaler, generated frames), nor change between them.
+            gfx.taa = false;
+            if gfx.upscaler.temporal() {
+                gfx.upscaler = graphics::Upscaler::Bilinear;
+            }
+            (gfx.framegen, gfx.dynamic, gfx.dynamic_res) = (false, false, false);
+        }
         let cache = dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("fablegame");
         {
             let prune_dir = cache.clone();

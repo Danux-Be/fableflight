@@ -81,10 +81,10 @@ impl VideoTool {
                     "start": { "type": "string", "description": "Where the video starts: faf (the final approach fix, the default), start (before the first fix: much longer), or a number of seconds into the procedure." },
                     "hour": { "type": "number", "minimum": 0, "maximum": 24, "description": "Local hour of day, default 12." },
                     "weather": { "type": "string", "enum": ["clear", "fair", "hazy", "overcast", "windy", "storm"], "default": "clear" },
-                    "size": { "type": "string", "description": "720p, 1080p (default), 4k or WIDTHxHEIGHT (even, 320x180 to 7680x4320)." },
+                    "size": { "type": "string", "description": "720p, 1080p (default), 4k or WIDTHxHEIGHT (even, 320x180 to 7680x4320). A 360 view is 2:1: 3840x1920 (its default), 5760x2880 or 1920x960." },
                     "fps": { "type": "integer", "minimum": 10, "maximum": 120, "default": 30 },
                     "overlays": { "description": "What is drawn on the picture: \"default\" (coach captions, fix gates, profile strip), \"clean\", or a list of coach, gates, profile, plate, notice.", "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string", "enum": ["coach", "gates", "profile", "plate", "notice"] } }] },
-                    "view": { "type": "string", "enum": ["cockpit", "chase", "cuts"], "default": "cockpit", "description": "The pilot's eye, behind the aircraft, or the cockpit with short outside shots at each change of phase." },
+                    "view": { "type": "string", "enum": ["cockpit", "chase", "cuts", "360"], "default": "cockpit", "description": "The pilot's eye, behind the aircraft, the cockpit with short outside shots at each change of phase, or 360: a 360-degree video from the pilot's seat that the viewer looks round in (YouTube, a phone, a VR headset), tagged as spherical; about six times as long to render, and of the overlays only the gates are drawn (the coach stays in the subtitles and the voice)." },
                     "max_seconds": { "type": "number", "minimum": 0.1, "description": "Stop after this much video (a short clip)." },
                     "out": { "type": "string", "description": "A folder (the name is made from the airport, the approach and the date) or a file ending in .mp4. Default: the user's Videos folder, under Fable Flight. An existing file is never overwritten." },
                     "offline": { "type": "boolean", "default": false, "description": "Use only cached scenery." },
@@ -485,6 +485,8 @@ mod tests {
         assert!(has("--time", "18.5") && has("--weather", "hazy") && has("--video-size", "640x360") && has("--video-fps", "24") && has("--video-overlays", "coach,plate"));
         assert!(has("--video-view", "cuts") && has("--video-max-seconds", "6") && has("--out", "/tmp/v") && has("--lang", "fr"));
         assert!(a.contains(&"--offline".to_string()) && a.last().unwrap() == "--dry-run");
+        let c = command_args(&json!({"query": "KSFO 28R", "view": "360", "size": "5760x2880"}), false).unwrap();
+        assert_eq!(c, ["--make-approach-video", "KSFO 28R", "--video-size", "5760x2880", "--video-view", "360"]);
         let b = command_args(&json!({"query": "KSFO 28R", "ending": "missed", "start": 1150}), false).unwrap();
         assert_eq!(b, ["--make-approach-video", "KSFO 28R", "--ending", "missed", "--from", "1150"]);
         assert!(command_args(&json!({"query": "KSFO", "speed": 3}), true).is_err());

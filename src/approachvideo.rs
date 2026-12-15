@@ -76,6 +76,10 @@ pub enum View {
     Chase,
     /// The cockpit, with a short chase shot at each chapter change.
     Cuts,
+    /// All round from the pilot's eye: a 360° video, 2:1 equirectangular, the
+    /// viewer turning their own head (video360.rs).
+    #[serde(rename = "360")]
+    Sphere,
 }
 
 impl View {
@@ -84,6 +88,7 @@ impl View {
             "cockpit" | "pilot" => Some(View::Cockpit),
             "chase" | "outside" | "exterior" => Some(View::Chase),
             "cuts" | "cut" | "mixed" => Some(View::Cuts),
+            "360" | "360°" | "vr" | "sphere" | "spherical" | "equirect" | "equirectangular" => Some(View::Sphere),
             _ => None,
         }
     }
@@ -93,7 +98,22 @@ impl View {
             View::Cockpit => "cockpit",
             View::Chase => "chase",
             View::Cuts => "cuts",
+            View::Sphere => "360",
         }
+    }
+}
+
+/// The sizes offered for a 360° video (2:1, equirectangular).
+pub const SPHERE_SIZES: [(u32, u32); 3] = [(1920, 960), (3840, 1920), (5760, 2880)];
+/// A 360° video's size unless another is asked for.
+pub const SPHERE_SIZE: (u32, u32) = SPHERE_SIZES[1];
+
+/// A 360° video's size: the one asked for, which must be 2:1, else [`SPHERE_SIZE`].
+pub fn sphere_size(given: Option<(u32, u32)>) -> Result<(u32, u32), String> {
+    match given {
+        None => Ok(SPHERE_SIZE),
+        Some((w, h)) if w == 2 * h => Ok((w, h)),
+        Some((w, h)) => Err(format!("--video-size: a 360 video is twice as wide as it is high (3840x1920, 5760x2880, 1920x960), not {w}x{h}")),
     }
 }
 
@@ -287,6 +307,15 @@ impl Overlays {
         Overlays { coach: false, gates: false, profile: false, plate: false, notice: false }
     }
 
+    /// What of these a 360° video draws: the gates alone, which are drawn into
+    /// the scene through each view's own camera and so sit where they are on
+    /// the sphere. The captions, the strip, the plate and the notice are laid
+    /// flat on a screen that a 360° video has not got: the coach stays in the
+    /// subtitles and the voice. (The title card opens it, on the view ahead.)
+    pub fn sphere(self) -> Overlays {
+        Overlays { gates: self.gates, ..Overlays::clean() }
+    }
+
     /// `clean`, `default`, or a list of `coach`, `gates`, `profile`, `plate`, `notice`.
     pub fn parse(s: &str) -> Result<Overlays, String> {
         let mut o = Overlays::clean();
@@ -375,6 +404,30 @@ impl Opts {
 
     pub fn dt(&self) -> f64 {
         1.0 / self.fps.max(1) as f64
+    }
+
+    /// What the view asks of the rest, once all is given (`size_given`: a size was
+    /// asked for): a 360° video is 2:1 ([`sphere_size`]), its overlays only those
+    /// that sit in the scene ([`Overlays::sphere`]), and its head still, the
+    /// viewer turning their own.
+    pub fn settle(&mut self, size_given: bool) -> Result<(), String> {
+        if self.view == View::Sphere {
+            (self.width, self.height) = sphere_size(size_given.then_some((self.width, self.height)))?;
+            self.overlays = self.overlays.sphere();
+            self.head_motion = false;
+        }
+        Ok(())
+    }
+
+    /// The six views of a 360° video, for its width.
+    pub fn cube(&self) -> Option<crate::video360::Cube> {
+        (self.view == View::Sphere).then(|| crate::video360::Cube::for_width(self.width))
+    }
+
+    /// The size of the window the frames are drawn in: the video's, or a 360°
+    /// video's square views.
+    pub fn window(&self) -> (u32, u32) {
+        self.cube().map_or((self.width, self.height), |c| (c.size, c.size))
     }
 }
 
@@ -1145,6 +1198,9 @@ pub struct Summary {
     /// flight's end; of the trainer's own flying, as the video shows.
     #[serde(default)]
     pub debrief: Option<crate::approachdebrief::Debrief>,
+    /// A 360° video's projection, as its file says once tagged (video360.rs `read`).
+    #[serde(default)]
+    pub projection: Option<String>,
 }
 
 /// One line of progress.
@@ -1320,12 +1376,25 @@ pub(crate) struct Recorder {
     look: f64,
     shot: View,
     error: Option<String>,
+    /// a 360° video: the size of its views, the one being drawn (0 to 5,
+    /// video360.rs `Face::ALL`), and those drawn so far of this frame
+    cube: Option<crate::video360::Cube>,
+    face: usize,
+    faces: Vec<image::RgbaImage>,
 }
 
 impl Recorder {
     pub fn new(opts: Opts) -> Recorder {
         let parts = parts_dir(&opts.out);
-        Recorder { gate: TileGate::new(opts.tile_timeout_s), opts, stage: Stage::Waiting, frame: 0, hold: false, grab: false, parts, sink: None, wav: None, ffmpeg: None, encoder: None, clock: Vec::new(), started: std::time::Instant::now(), last_kept: None, kept_s: 0.0, last_progress: std::time::Instant::now(), said: Vec::new(), busy_until: 0.0, voice_note: None, panel: (None, None), panel_at: (f64::NEG_INFINITY, f64::NEG_INFINITY), ended_at: None, missing: Vec::new(), look: 0.0, shot: View::Cockpit, error: None }
+        let cube = opts.cube();
+        Recorder { gate: TileGate::new(opts.tile_timeout_s), opts, stage: Stage::Waiting, frame: 0, hold: false, grab: false, parts, sink: None, wav: None, ffmpeg: None, encoder: None, clock: Vec::new(), started: std::time::Instant::now(), last_kept: None, kept_s: 0.0, last_progress: std::time::Instant::now(), said: Vec::new(), busy_until: 0.0, voice_note: None, panel: (None, None), panel_at: (f64::NEG_INFINITY, f64::NEG_INFINITY), ended_at: None, missing: Vec::new(), look: 0.0, shot: View::Cockpit, error: None, cube, face: 0, faces: Vec::new() }
+    }
+
+    /// A 360° video's view being drawn, and its field of view (rad), wider than
+    /// 90° by its margin.
+    pub fn face_view(&self) -> Option<(crate::video360::Face, f32)> {
+        let c = self.cube?;
+        Some((crate::video360::Face::ALL[self.face.min(5)], c.fov() as f32))
     }
 
     /// Seconds of video so far.
@@ -1333,9 +1402,10 @@ impl Recorder {
         self.frame as f64 * self.opts.dt()
     }
 
-    /// The scale the interface is drawn at: as on a 1080-line screen whatever the size.
+    /// The scale the interface is drawn at: as on a 1080-line screen whatever the
+    /// size (a 360° video's views each as one such screen).
     pub fn ppp(&self) -> f32 {
-        self.opts.height as f32 / 1080.0
+        self.opts.window().1 as f32 / 1080.0
     }
 
     /// The parts folder, ffmpeg and its encoder, the sound file: before the first frame.
@@ -1438,6 +1508,12 @@ fn say_progress(p: &Progress) {
 }
 
 impl crate::Game {
+    /// A 360° video's view about to be drawn, and its field of view (rad); the
+    /// camera's eye stays at the pilot's.
+    pub(crate) fn video_face(&self) -> Option<(crate::video360::Face, f32)> {
+        self.video.as_ref()?.face_view()
+    }
+
     /// The coach's clock now, as the coach reads it (approachcoach.rs `coach_frame`).
     fn coach_clock(&self) -> Option<f64> {
         let ses = self.trainer.as_ref()?;
@@ -1457,7 +1533,8 @@ impl crate::Game {
         let v = self.video.as_ref()?;
         let dt = v.opts.dt();
         let stage = v.stage;
-        let hold = v.hold;
+        // (a 360° video's views after the first are of the same moment)
+        let hold = v.hold || v.face > 0;
         // the loading screen's clock runs as usual; then nothing moves until the first frame.
         let step = match stage {
             Stage::Waiting if self.loading.is_some() || self.trainer.is_none() => raw_dt.min(0.25),
@@ -1472,8 +1549,15 @@ impl crate::Game {
 
     /// The camera for the frame about to be drawn: the shot (seat or chase),
     /// the head turned towards the runway on final, and its sway if asked for.
+    /// (A 360° video's views are fixed to the airframe: game/frame.rs takes them
+    /// from `video_face`.)
     fn video_camera(&mut self, dt: f64) {
         let Some(v) = self.video.as_ref() else { return };
+        if v.cube.is_some() {
+            self.cam_mode = 1;
+            (self.cam_yaw, self.cam_pitch) = (0.0, 0.0);
+            return;
+        }
         let t = v.video_t();
         let starts: Vec<f64> = self.trainer.as_ref().map(|s| s.coach.chapters().iter().map(|c| clock_to_video(&v.clock, v.opts.fps, c.t)).collect()).unwrap_or_default();
         let shot = shot_at(v.opts.view, t, &starts);
@@ -1588,12 +1672,26 @@ impl crate::Game {
             self.video_finish();
             return;
         };
-        let rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
-        if rgb.width() != v.opts.width || rgb.height() != v.opts.height {
-            v.error = Some(format!("frames came out {}x{}, not {}x{}: the window could not be made that size", rgb.width(), rgb.height(), v.opts.width, v.opts.height));
+        let (ww, wh) = v.opts.window();
+        if img.width() != ww || img.height() != wh {
+            v.error = Some(format!("frames came out {}x{}, not {ww}x{wh}: the window could not be made that size", img.width(), img.height()));
             self.video_finish();
             return;
         }
+        let rgb = match v.cube {
+            // a 360° video: each view kept until the six are in, then made into one frame
+            Some(c) => {
+                v.faces.push(img);
+                if v.faces.len() < 6 {
+                    v.face = v.faces.len();
+                    return;
+                }
+                v.face = 0;
+                let faces = std::mem::take(&mut v.faces);
+                crate::video360::equirect(&faces, &c, v.opts.width, v.opts.height)
+            }
+            None => image::DynamicImage::ImageRgba8(img).to_rgb8(),
+        };
         if let Err(e) = v.put(&rgb) {
             v.error = Some(e);
             self.video_finish();
@@ -1755,6 +1853,14 @@ impl crate::Game {
                         return Err(format!("ffmpeg could not put the video together ({st})"));
                     }
                     sum.encoder = Some(enc.name().into());
+                    if v.cube.is_some() {
+                        // a 360° video: tagged as one, or players show it flat (video360.rs)
+                        match crate::video360::tag(&v.opts.out).and_then(|_| crate::video360::read(&v.opts.out)) {
+                            Ok(s) if s.is_equirect() => sum.projection = Some("equirectangular".into()),
+                            Ok(s) => v.missing.push(format!("the 360 tag did not read back as written ({s:?}): players may show the video flat")),
+                            Err(e) => v.missing.push(format!("the video could not be tagged as 360 ({e}): players will show it flat; fablegame --tag-360 FILE tags it")),
+                        }
+                    }
                     sum.bytes = std::fs::metadata(&v.opts.out).map_or(0, |m| m.len());
                     sum.path = Some(v.opts.out.clone());
                     let _ = std::fs::remove_dir_all(&v.parts);
@@ -1767,7 +1873,11 @@ impl crate::Game {
                     let pattern = rel(&dir).join("f%06d.jpg");
                     let (a, s, mt) = (rel(&audio), subs.map(|_| srt_p.clone()), rel(&meta));
                     let args = mux_args(&MuxIn { video: &pattern, audio: Some(&a), subs: s.as_deref(), meta: &mt, images: Some(v.opts.fps), enc: Encoder::X264, size: (v.opts.width, v.opts.height), picture: v.opts.picture }, &v.opts.out);
-                    let cmd = shown_command("ffmpeg", &args);
+                    let mut cmd = shown_command("ffmpeg", &args);
+                    if v.cube.is_some() {
+                        // (a 360° video's frames: tagged once made, or players show it flat)
+                        cmd = format!("{cmd}\n\nand then, to tag it as a 360 video:\n\n{}", shown_command("fablegame", &["--tag-360".into(), v.opts.out.to_string_lossy().into_owned()]));
+                    }
                     let _ = std::fs::write(keep.join("make-video.txt"), format!("{NO_FFMPEG}\n\nThen, to make the MP4:\n\n{cmd}\n"));
                     sum.ffmpeg_command = Some(cmd);
                     sum.path = Some(keep);
@@ -1807,6 +1917,8 @@ impl crate::Game {
         let Some(ses) = self.trainer.as_ref() else { return };
         let t = v.video_t();
         let o = v.opts.overlays;
+        let is_sphere = v.cube.is_some();
+        let face = v.face;
         let plan = &ses.flyer.plan;
         let screen = ctx.content_rect();
         let cycle_line = match &plan.cycle {
@@ -1901,7 +2013,8 @@ impl crate::Game {
             p.text(at, Align2::LEFT_BOTTOM, &cycle_line, FontId::proportional(15.0), Color32::from_white_alpha(215));
         }
         // the title card: the airport, the approach, the aircraft, the data, and what this is not.
-        let a = title_alpha(t);
+        // (a 360° video's on the view ahead alone: a card floating before the viewer)
+        let a = if is_sphere && face != 0 { 0.0 } else { title_alpha(t) };
         if a > 0.0 {
             let db = crate::airports::Db::get();
             let apt_name = db.find(&plan.airport).map(|i| db.apts[i as usize].name.clone()).unwrap_or_default();
@@ -1919,7 +2032,7 @@ impl crate::Game {
                 None => tr("trainer.generated").to_string(),
             };
             let rendered = t!("video.rendered", date = today(), version = env!("CARGO_PKG_VERSION"));
-            egui::Area::new(egui::Id::unique("video_title")).anchor(Align2::CENTER_CENTER, [0.0, -screen.height() * 0.08]).interactable(false).order(egui::Order::Foreground).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique("video_title")).anchor(Align2::CENTER_CENTER, [0.0, -screen.height() * 0.08]).interactable(false).order(egui::Order::Foreground).fade_in(!is_sphere).show(ctx, |ui| {
                 ui.multiply_opacity(a);
                 egui::Frame::new().fill(Color32::from_rgba_unmultiplied(8, 12, 18, 215)).corner_radius(10).inner_margin(egui::Margin::symmetric(40, 28)).show(ui, |ui| {
                     ui.set_width((screen.width() * 0.56).min(1060.0));
@@ -2055,7 +2168,9 @@ impl crate::Game {
     /// The job for the flight the window is about, its file in the Videos folder.
     fn video_job(&mut self, from: From) -> Option<(Job, bool)> {
         let p = &self.trainer_ui.video;
-        let (w, h) = SIZES[p.size.min(SIZES.len() - 1)];
+        // (a 360 video's sizes are its own, 2:1)
+        let sizes: &[(u32, u32)] = if p.view == View::Sphere { &SPHERE_SIZES } else { &SIZES };
+        let (w, h) = sizes[p.size.min(sizes.len() - 1)];
         let (setup, aircraft, weather, hand) = match from {
             From::Picker => {
                 let s = self.trainer_ui.pick.setup()?;
@@ -2074,6 +2189,8 @@ impl crate::Game {
         let out = free_path(&default_dir(), &name, taken);
         let mut video = Opts::new(out);
         (video.width, video.height, video.fps, video.view, video.overlays) = (w, h, p.fps, p.view, p.overlays);
+        // (always 2:1 here: nothing to refuse)
+        let _ = video.settle(true);
         let ending = match (setup.surprise, setup.ending) {
             (Some(seed), _) => Ending::Surprise(seed),
             (None, crate::approachfly::Ending::Missed) => Ending::Missed,
@@ -2116,8 +2233,10 @@ impl crate::Game {
             }
             ui.add_enabled_ui(!busy, |ui| {
                 menu::heading(ui, tr("video.size"));
+                let sphere = pnl.view == View::Sphere;
                 menu::segments(ui, |ui| {
-                    for (i, label) in ["720p", "1080p", "4K"].iter().enumerate() {
+                    let labels = if sphere { ["1920×960", "3840×1920", "5760×2880"] } else { ["720p", "1080p", "4K"] };
+                    for (i, label) in labels.iter().enumerate() {
                         menu::seg(ui, &mut pnl.size, i, label);
                     }
                 });
@@ -2137,20 +2256,28 @@ impl crate::Game {
                     menu::seg(ui, &mut pnl.view, View::Cockpit, tr("video.view_cockpit"));
                     menu::seg(ui, &mut pnl.view, View::Chase, tr("video.view_chase"));
                     menu::seg(ui, &mut pnl.view, View::Cuts, tr("video.view_cuts"));
+                    menu::seg(ui, &mut pnl.view, View::Sphere, tr("video.view_360"));
                 });
                 menu::heading(ui, tr("video.overlays"));
                 let o = &mut pnl.overlays;
-                menu::toggle(ui, &mut o.coach, tr("video.ov_coach"));
+                // (a 360 video draws only the gates, which sit in the scene: Overlays::sphere)
+                let flat = pnl.view != View::Sphere;
+                ui.add_enabled_ui(flat, |ui| menu::toggle(ui, &mut o.coach, tr("video.ov_coach")));
                 menu::toggle(ui, &mut o.gates, tr("video.ov_gates"));
-                menu::toggle(ui, &mut o.profile, tr("video.ov_profile"));
-                menu::toggle(ui, &mut o.plate, tr("video.ov_plate"));
-                menu::toggle(ui, &mut o.notice, tr("video.ov_notice"));
+                ui.add_enabled_ui(flat, |ui| {
+                    menu::toggle(ui, &mut o.profile, tr("video.ov_profile"));
+                    menu::toggle(ui, &mut o.plate, tr("video.ov_plate"));
+                    menu::toggle(ui, &mut o.notice, tr("video.ov_notice"));
+                });
             });
             ui.add_space(4.0);
             if job.as_ref().is_some_and(|j| j.1) {
                 note(ui, tr("video.hand_note"));
             }
             note(ui, tr("video.slow_note"));
+            if pnl.view == View::Sphere {
+                note(ui, tr("video.sphere_note"));
+            }
             if !voice {
                 note(ui, tr("video.no_voice"));
             }
@@ -2265,6 +2392,65 @@ mod tests {
         // a job from step 7's JSON with only what it must say.
         let min: Job = serde_json::from_str(r#"{"airport":"KSFO","approach":"I28R","aircraft":"747","ending":"land","out":"a.mp4","width":1280,"height":720,"fps":30,"view":"cuts"}"#).unwrap();
         assert_eq!((min.video.quality.as_str(), min.video.overlays, min.video.tile_timeout_s, min.video.view), ("ultra", Overlays::training(), TILE_TIMEOUT_S, View::Cuts));
+    }
+
+    /// `--video-view 360`: read back by the game's parser and by the one-shot command,
+    /// 3840x1920 unless asked, 2:1 or refused, drawn in square views a little wider
+    /// than 90°, with the head still and only the overlays that sit in the scene.
+    #[test]
+    fn the_360_view() {
+        assert_eq!(View::parse("360"), Some(View::Sphere));
+        assert_eq!(View::parse(" VR "), Some(View::Sphere));
+        assert_eq!(View::parse(View::Sphere.arg()), Some(View::Sphere));
+        assert_eq!(serde_json::to_string(&View::Sphere).unwrap(), "\"360\"");
+        let base = ["--fly-approach", "KSFO,I28R", "--approach-skip", "final", "--approach-video", "/tmp/v.mp4"].map(String::from).to_vec();
+        let with = |more: &[&str]| crate::cli::parse_args_from(&[base.clone(), more.iter().map(|s| s.to_string()).collect()].concat());
+        // the defaults: 3840x1920, its views 1378 square (1224 for the 90° middle), the window that size
+        let a = with(&["--video-view", "360", "--video-overlays", "all", "--video-head-motion"]).unwrap();
+        let v = a.video.clone().unwrap();
+        assert_eq!((v.view, v.width, v.height), (View::Sphere, 3840, 1920));
+        assert_eq!(v.cube(), Some(crate::video360::Cube { face: 1224, margin: 77, size: 1378 }));
+        assert_eq!((a.size, v.window()), ((1378, 1378), (1378, 1378)));
+        assert_eq!(a.start_view, Some(1));
+        // no head movement; the captions, strip, plate and notice left out; the gates kept
+        assert!(!v.head_motion);
+        assert_eq!(v.overlays, Overlays { gates: true, ..Overlays::clean() });
+        assert_eq!(with(&["--video-view", "360", "--video-overlays", "coach,profile"]).unwrap().video.unwrap().overlays, Overlays::clean());
+        // other sizes, 2:1 only
+        let v = with(&["--video-view", "360", "--video-size", "5760x2880"]).unwrap().video.unwrap();
+        assert_eq!((v.width, v.height), (5760, 2880));
+        assert!(v.window().0 <= 2880);
+        assert_eq!(with(&["--video-size", "1920x960", "--video-view", "360"]).unwrap().size, (690, 690));
+        assert!(with(&["--video-view", "360", "--video-size", "1920x1080"]).err().is_some_and(|e| e.contains("twice as wide")));
+        // and a flat video as it was: its own size, its overlays and head as asked
+        let a = with(&["--video-head-motion", "--video-overlays", "all"]).unwrap();
+        let v = a.video.unwrap();
+        assert_eq!((v.view, v.width, v.height, a.size, v.head_motion, v.cube()), (View::Cockpit, 1920, 1080, (1920, 1080), true, None));
+        assert!(v.overlays.coach && v.overlays.notice);
+        // a job says 360 and the size, and its run reads them back the same
+        let mut j = job();
+        j.video.view = View::Sphere;
+        (j.video.width, j.video.height) = (1920, 960);
+        let args = j.args();
+        assert!(args.windows(2).any(|w| w[0] == "--video-view" && w[1] == "360") && args.windows(2).any(|w| w[0] == "--video-size" && w[1] == "1920x960"));
+        let p = crate::cli::parse_args_from(&args).unwrap();
+        assert_eq!((p.video.as_ref().unwrap().view, p.size), (View::Sphere, (690, 690)));
+        let back: Job = serde_json::from_str(&serde_json::to_string(&j).unwrap()).unwrap();
+        assert_eq!(back.video.view, View::Sphere);
+        let min: Job = serde_json::from_str(r#"{"airport":"KSFO","approach":"I28R","aircraft":"c172","ending":"land","out":"a.mp4","width":3840,"height":1920,"fps":30,"view":"360"}"#).unwrap();
+        assert_eq!(min.video.view, View::Sphere);
+        // the recorder: the first view ahead, at the cube's field of view; the interface as on a 1080-line screen per view
+        let mut o = Opts::new(PathBuf::from("/tmp/x.mp4"));
+        o.view = View::Sphere;
+        o.settle(false).unwrap();
+        let r = Recorder::new(o);
+        let (f, fov) = r.face_view().unwrap();
+        assert_eq!(f, crate::video360::Face::Ahead);
+        assert!((fov as f64 - r.cube.unwrap().fov()).abs() < 1e-6 && fov > std::f32::consts::FRAC_PI_2);
+        assert!((r.ppp() - 1378.0 / 1080.0).abs() < 1e-6);
+        assert!(Recorder::new(Opts::new(PathBuf::from("/tmp/y.mp4"))).face_view().is_none());
+        assert_eq!(sphere_size(None), Ok(SPHERE_SIZE));
+        assert!(sphere_size(Some((3840, 2160))).is_err());
     }
 
     #[test]
