@@ -600,7 +600,18 @@ fn water_post(P: vec3f, V: vec3f, dist: f32, wp: WaterPre, ssr_hit: vec4f) -> ve
   var body = mix(vec3f(0.004, 0.024, 0.046), vec3f(0.003, 0.05, 0.075), trop);
   body = mix(body, vec3f(0.006, 0.022, 0.03), polar);
   var weedy = mix(1.0, 0.82, trop);
-  if (wp.wclass > 2.5) { turb = 3.2; body = vec3f(0.045, 0.048, 0.022); weedy = 0.9; }
+  if (wp.wclass > 2.5) {
+    // A river is murky near its banks; out in the middle of a wide one, an
+    // estuary such as the Hudson at Manhattan, it is the same water as the
+    // sea it runs into. The map ends the sea and starts the river along a
+    // straight line across the mouth (the Battery to Jersey City), so a
+    // river colour all the way across showed as a tan band cut off square
+    // there. (wp.coast: how far it is to land, up to G.shore.z.)
+    let k = 1.0 - smoothstep(30.0, 180.0, wp.coast);
+    turb = mix(turb, 3.2, k);
+    body = mix(body, vec3f(0.045, 0.048, 0.022), k);
+    weedy = mix(weedy, 0.9, k);
+  }
   else if (wp.wclass > 1.5) { turb = 1.5; body = vec3f(0.012, 0.03, 0.022); weedy = 1.1; }
   // The colour is all ours (the satellite photo's sea is a still picture with
   // its own sun glints, boats and seams): broad patches of clearer and
