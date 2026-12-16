@@ -535,18 +535,26 @@ impl crate::Game {
         if sphere.is_some_and(|(ahead, _, _)| !ahead) {
             return;
         }
-        let inset = sphere.map_or(0.0, |(_, m, _)| m);
-        let mut below = 12.0 + inset;
+        let mut below = 12.0;
         if self.trainer_ui.prefs.profile {
             let screen = ctx.content_rect();
-            let w = (screen.width() * 0.32).clamp(320.0, 480.0);
-            let h = (w * 0.34).clamp(116.0, 150.0);
-            let top = crate::flightui::shown(ctx, "systems", egui::Order::Middle).map_or(12.0, |r| r.bottom() + 10.0) + inset;
+            // (a 360° video's in its column on the view ahead: approachvideo.rs `sphere_column`)
+            let (left, top, w) = match sphere {
+                Some((_, m, face)) => {
+                    let (at, w) = crate::approachvideo::sphere_column(m, face);
+                    (at.x, at.y, w)
+                }
+                None => (14.0, crate::flightui::shown(ctx, "systems", egui::Order::Middle).map_or(12.0, |r| r.bottom() + 10.0), (screen.width() * 0.32).clamp(320.0, 480.0)),
+            };
+            let h = crate::approachvideo::strip_height(w);
             let ft = geo::pos_to_lla(self.plane.pos).2 / FT;
             let now = (ses.active || ses.flyer.phase() != Phase::Done).then_some((prog.along_nm, ft));
             let v = strip(&ses.flyer.plan, now, &self.trainer_ui.strip.pts, &ses.flyer.minimums, w - 16.0, h - 30.0);
             let title = format!("{} · {}", ses.flyer.plan.title, ses.flyer.plan.airport);
-            egui::Area::new(egui::Id::unique("trainer_strip")).anchor(Align2::LEFT_TOP, [14.0 + inset, top]).interactable(false).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique("trainer_strip")).fixed_pos(pos2(left, top))
+                // (no fade in: a 360° video shows it on one view of six, so egui would see it
+                // appear afresh every frame and draw it half faded)
+                .fade_in(false).interactable(false).show(ctx, |ui| {
                 crate::flightui::panel(ui, crate::flightui::glass().inner_margin(egui::Margin::same(8)), |ui| {
                     ui.set_width(w - 16.0);
                     let tg = menu::one_line(ui.painter(), &title, menu::semibold(12.0), crate::flightui::SOFT, w - 16.0);
@@ -560,11 +568,13 @@ impl crate::Game {
         }
         let screen = ctx.content_rect();
         let area = match sphere {
-            // at the right of the view ahead, high: the strip and the captions at the
-            // left, the runway clear between them, the panel below
+            // low at the right of the view ahead, like a kneeboard: from 10° to about
+            // 43° right and from 16° up to 30° down, in the band a viewer holding a
+            // phone level sees, the runway clear to its left (plateview.rs shows the
+            // part of the plate for the phase of the approach)
             Some((_, m, face)) => {
-                let (h, right) = (face * 0.58, m + face - 14.0);
-                egui::Rect::from_min_max(pos2(right - h * 0.72, m + face * 0.04), pos2(right, m + face * 0.04 + h))
+                let (a, b) = (crate::approachvideo::sphere_at(m, face, 10.0, 16.0), crate::approachvideo::sphere_at(m, face, 43.0, -30.0));
+                egui::Rect::from_min_max(a, b)
             }
             None => egui::Rect::from_min_max(pos2(14.0, below), pos2(screen.width() * 0.46, screen.bottom() - 16.0)),
         };
