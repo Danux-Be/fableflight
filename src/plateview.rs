@@ -286,6 +286,8 @@ impl crate::Game {
         let tex = self.trainer_ui.plate.texture(ctx);
         let mut close = false;
         let mut viewer: Option<PathBuf> = None;
+        // (in a video the plate alone: no buttons nobody can press)
+        let bare = self.video.is_some();
         let pnl = &mut self.trainer_ui.plate;
         egui::Area::new(egui::Id::unique("plate_panel")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, top)).show(ctx, |ui| {
             crate::flightui::panel(ui, crate::flightui::glass().inner_margin(egui::Margin::same(12)), |ui| {
@@ -298,11 +300,13 @@ impl crate::Game {
                         _ => pnl.title.clone(),
                     };
                     ui.label(RichText::new(title).font(menu::semibold(16.0)).color(Color32::WHITE));
-                    menu::at_right(ui, "plate_close", |ui| {
-                        if menu::close_button(ui, 26.0, "").clicked() {
-                            close = true;
-                        }
-                    });
+                    if !bare {
+                        menu::at_right(ui, "plate_close", |ui| {
+                            if menu::close_button(ui, 26.0, "").clicked() {
+                                close = true;
+                            }
+                        });
+                    }
                 });
                 if let State::Ready(p) = &pnl.state {
                     for (line, warn) in plate_lines(p) {
@@ -310,7 +314,7 @@ impl crate::Game {
                     }
                 }
                 ui.add_space(6.0);
-                let foot = 40.0;
+                let foot = if bare { 0.0 } else { 40.0 };
                 let area = vec2(ui.available_width(), (ui.available_height() - foot).max(60.0));
                 let (r, resp) = ui.allocate_exact_size(area, egui::Sense::click_and_drag());
                 ui.painter().rect_filled(r, menu::R_PANEL, menu::SURFACE);
@@ -346,6 +350,9 @@ impl crate::Game {
                     };
                     let g = ui.painter().layout(text, menu::body(), TEXT, r.width() - 40.0);
                     ui.painter().galley(r.center() - g.size() * 0.5, g, TEXT);
+                }
+                if bare {
+                    return;
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {

@@ -163,8 +163,11 @@ drawn as six 90° views from the pilot's eye (ahead, right, behind, left, up,
 down) and joined into one 2:1 equirectangular picture, ahead at its centre.
 The views turn with the aircraft, the head stays still, and it is mono.  The
 size is 3840x1920 unless `size` is given (1920x960 and 5760x2880 work, and any
-size twice as wide as it is high).  Only the fix gates are drawn, since they
-are in the scene; the coach is in the narration and the subtitles.  A frame
+size twice as wide as it is high).  The fix gates are drawn in the scene; the
+captions, the profile strip and the plate, which are flat, are drawn on the
+view ahead only, as panels floating before the viewer (the strip and the
+captions at the left, the plate at the right).  The coach is also in the
+narration and the subtitles.  A frame
 takes about six times as long as a flat one, and the plan's pace note says so.
 The file carries the Spherical Video V1 and V2 tags (written by the game after
 ffmpeg joins the video, since ffmpeg cannot add them itself), so YouTube, VLC

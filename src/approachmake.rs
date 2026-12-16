@@ -371,7 +371,7 @@ pub fn plan(r: &Request, date: &str, taken: &dyn Fn(&Path) -> bool) -> Outcome {
     opts.head_motion = r.head_motion;
     opts.quality = r.quality.clone().unwrap_or(opts.quality);
     opts.ffmpeg = r.ffmpeg.clone();
-    // (a 360 video: 3840x1920 unless asked, its head still, only the gates of the overlays)
+    // (a 360 video: 3840x1920 unless asked, its head still)
     if let Err(e) = opts.settle(r.size.is_some()) {
         return Outcome::Failed(answer("failed", q, json!({"error": e})));
     }
@@ -426,7 +426,7 @@ pub fn plan(r: &Request, date: &str, taken: &dyn Fn(&Path) -> bool) -> Outcome {
     let k = if job.video.view == View::Sphere { 6.0 } else { 1.0 };
     let (p0, p1) = (SOFTWARE_PACE.0 * k, SOFTWARE_PACE.1 * k);
     if k > 1.0 {
-        notes.push(format!("A 360 video, {}x{}: six views from the pilot's seat each frame, about six times as long to make. The viewer looks round on YouTube, a phone or a headset; the coach is in the subtitles and the voice, and of the overlays only the gates are drawn (in the scene).", job.video.width, job.video.height));
+        notes.push(format!("A 360 video, {}x{}: six views from the pilot's seat each frame, about six times as long to make. The viewer looks round on YouTube, a phone or a headset; the gates are drawn in the scene, and the captions, the profile strip and the plate float on the view ahead.", job.video.width, job.video.height));
     }
     notes.push(match frames {
         Some(n) => format!("{n:.0} frames. Every frame is drawn at full quality and waits for the scenery: with a GPU, minutes; with software rendering about {p0:.1} to {p1:.1} s a frame ({:.0} to {:.0} min).", n * p0 / 60.0, n * p1 / 60.0),
@@ -821,8 +821,8 @@ mod tests {
         }
     }
 
-    /// A 360 video from the one-shot command: 3840x1920 unless asked, only the gates
-    /// of the overlays, said back, and handed on to the video run as asked.
+    /// A 360 video from the one-shot command: 3840x1920 unless asked, its overlays
+    /// as for any video, said back, and handed on to the video run as asked.
     #[test]
     fn a_360_video() {
         let r = parse(&s(&["--make-approach-video", "KSFO 28R", "--video-view", "360", "--video-max-seconds", "2", "--video-head-motion"])).unwrap();
@@ -830,7 +830,7 @@ mod tests {
         let Outcome::Ready(p) = plan(&r, "2026-12-13", &|_| false) else { panic!() };
         let v = &p.job.video;
         assert_eq!((v.view, v.width, v.height, v.head_motion), (View::Sphere, 3840, 1920, false));
-        assert_eq!(v.overlays, Overlays { gates: true, ..Overlays::clean() });
+        assert_eq!(v.overlays, Overlays::training());
         let notes = p.fields["notes"].as_array().unwrap();
         assert!(notes.iter().any(|n| n.as_str().unwrap().starts_with("A 360 video, 3840x1920")), "{notes:?}");
         assert!(notes.iter().any(|n| n.as_str().unwrap().contains("13.2 to 21.0 s a frame")), "{notes:?}");
