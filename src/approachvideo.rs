@@ -331,9 +331,10 @@ impl Overlays {
         Overlays { coach: true, gates: true, profile: true, plate: false, notice: false }
     }
 
-    /// A pilot coach's: the captions, the gates, the profile strip and the plate.
+    /// A pilot coach's: the captions, the gates and the profile strip. Not the
+    /// plate, which hid the right half of the windscreen: it is asked for by name.
     pub fn coached() -> Overlays {
-        Overlays { plate: true, ..Overlays::training() }
+        Overlays::training()
     }
 
     /// The cockpit alone (the title card still opens it).
@@ -349,7 +350,7 @@ impl Overlays {
                 "clean" | "none" | "flight" => {}
                 "pilot-coach" | "coached" => {
                     let c = Overlays::coached();
-                    (o.coach, o.gates, o.profile, o.plate) = (c.coach, c.gates, c.profile, c.plate);
+                    (o.coach, o.gates, o.profile) = (c.coach, c.gates, c.profile);
                 }
                 "default" | "training" => {
                     let t = Overlays::training();
@@ -1501,6 +1502,12 @@ impl Recorder {
         self.opts.window().1 as f32 / 1080.0 * if self.cube.is_some() { SPHERE_UI } else { 1.0 }
     }
 
+    /// Whether the title card is still up, fading included: nothing else is drawn
+    /// over the picture until it has gone, or the two would be read through each other.
+    pub fn titled(&self) -> bool {
+        title_alpha(self.video_t()) > 0.0
+    }
+
     /// The parts folder, ffmpeg and its encoder, the sound file: before the first frame.
     fn begin(&mut self) -> Result<(), String> {
         if let Some(d) = self.opts.out.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -2018,6 +2025,7 @@ impl crate::Game {
         let t = v.video_t();
         let o = v.opts.overlays;
         let is_sphere = v.cube.is_some();
+        let titled = v.titled();
         let face = v.face;
         // (a 360° video's flat overlays on the view ahead alone, inside what the sphere keeps of it)
         let (flat_here, inset) = v.sphere_layout().map_or((true, 0.0), |(ahead, m, _)| (ahead, m));
@@ -2056,7 +2064,7 @@ impl crate::Game {
             // (a line that has just changed has its label lit for a moment)
             let lit = |since: f64| if t - since < PANEL_LIT_S { menu::ACCENT } else { Color32::from_gray(150) };
             let changed = (if th.next.as_deref().map(next_subject) != v.panel.0.as_deref().map(next_subject) { t } else { v.panel_at.0 }, if th.think != v.panel.1 { t } else { v.panel_at.1 });
-            if title_alpha(t) < 1.0 && (last.is_some() || th.next.is_some() || th.think.is_some()) {
+            if !titled && (last.is_some() || th.next.is_some() || th.think.is_some()) {
                 egui::Area::new(egui::Id::unique("video_panel")).fixed_pos(egui::pos2(left, top)).fade_in(false).interactable(false).show(ctx, |ui| {
                     egui::Frame::new().fill(Color32::from_black_alpha(165)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
                         ui.set_width(w);
@@ -2097,7 +2105,7 @@ impl crate::Game {
                 v.panel_at = changed;
             }
         } else if flat_here && o.coach {
-            if let Some((c, age)) = ses.coach.current() {
+            if let Some((c, age)) = ses.coach.current().filter(|_| !titled) {
                 let fade = (age / 0.3).clamp(0.0, 1.0) as f32;
                 let (left, top, sw) = column(screen);
                 let w = sw - 28.0;
@@ -2122,7 +2130,7 @@ impl crate::Game {
             }
         }
         // the standing line, small, bottom left.
-        if flat_here && o.notice && title_alpha(t) <= 0.0 {
+        if flat_here && o.notice && !titled {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("video_notice")));
             let at = screen.left_bottom() + egui::vec2(16.0 + inset, -12.0 - inset);
             p.text(at + egui::vec2(1.0, 1.0), Align2::LEFT_BOTTOM, &cycle_line, FontId::proportional(15.0), Color32::from_black_alpha(200));
@@ -2148,7 +2156,9 @@ impl crate::Game {
                 None => tr("trainer.generated").to_string(),
             };
             let rendered = t!("video.rendered", date = today(), version = env!("CARGO_PKG_VERSION"));
-            egui::Area::new(egui::Id::unique("video_title")).anchor(Align2::CENTER_CENTER, [0.0, -screen.height() * 0.08]).interactable(false).order(egui::Order::Foreground).fade_in(!is_sphere).show(ctx, |ui| {
+            // (a 360° video's card level with the eye: raised, its first line was above a phone's view)
+            let raise = if is_sphere { 0.0 } else { screen.height() * 0.08 };
+            egui::Area::new(egui::Id::unique("video_title")).anchor(Align2::CENTER_CENTER, [0.0, -raise]).interactable(false).order(egui::Order::Foreground).fade_in(!is_sphere).show(ctx, |ui| {
                 ui.multiply_opacity(a);
                 egui::Frame::new().fill(Color32::from_rgba_unmultiplied(8, 12, 18, 215)).corner_radius(10).inner_margin(egui::Margin::symmetric(40, 28)).show(ui, |ui| {
                     ui.set_width((screen.width() * 0.56).min(1060.0));
@@ -2609,7 +2619,7 @@ mod tests {
         assert!(Overlays::parse("coach,hud").is_err());
         assert_eq!(Overlays::parse("pilot-coach"), Ok(Overlays::coached()));
         assert_eq!(Overlays::parse("flight"), Ok(Overlays::clean()));
-        assert!(Overlays::coached().plate && Overlays::coached().coach && Overlays::coached().profile && !Overlays::coached().notice);
+        assert!(!Overlays::coached().plate && Overlays::coached().coach && Overlays::coached().profile && !Overlays::coached().notice);
         assert_eq!(View::parse("Cuts"), Some(View::Cuts));
         assert_eq!(View::parse("drone"), None);
     }

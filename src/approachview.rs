@@ -523,6 +523,10 @@ impl crate::Game {
         if std::mem::take(&mut self.trainer_ui.open_plate) {
             self.plate_open_chosen();
         }
+        // (a video's title card alone while it is up: approachvideo.rs)
+        if self.video.as_ref().is_some_and(|v| v.titled()) {
+            return;
+        }
         let Some(ses) = self.trainer.as_ref() else { return };
         if self.trainer_ui.prefs.gates {
             if let Some((vp, cam)) = self.live_view {
