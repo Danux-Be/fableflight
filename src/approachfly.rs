@@ -2360,6 +2360,13 @@ impl crate::Game {
     /// clear skies unless the command line set them, the autopilot flying it.
     pub(crate) fn start_approach(&mut self, setup: Setup) {
         use crate::i18n::t;
+        // (the trainer flies an aeroplane's schedule and autopilot; a
+        // helicopter's approaches are not modelled)
+        if self.spec.rotor.is_some() {
+            self.status = t!("trainer.no_helicopter").into();
+            self.status_until = self.real + 10.0;
+            return;
+        }
         let probe = Plane::spawn(self.spec, 0.6, -2.1, 1000.0, 0.0, self.spec.approach.0 * 1.6);
         let schedule = Schedule::for_aircraft(&probe);
         // the plan's holds and procedure turns timed at this aircraft's speed, with some wind.
@@ -2848,7 +2855,7 @@ pub(crate) mod tests {
 
     #[test]
     fn schedules() {
-        for spec in crate::aircraft::BUILTIN.iter().filter(|s| s.rocket().is_none()) {
+        for spec in crate::aircraft::BUILTIN.iter().filter(|s| s.rocket().is_none() && s.rotor.is_none()) {
             let p = Plane::spawn(spec, 0.6, -2.1, 1000.0, 0.0, spec.approach.0 * 1.6);
             let s = Schedule::for_aircraft(&p);
             let vs = |n: u8| p.stall_ias_at(spec.flap_frac(n)) / KT;

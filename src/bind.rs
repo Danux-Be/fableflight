@@ -169,6 +169,16 @@ pub const ACTIONS: &[Action] = &[
     act("screenshot", KeyCode::F12),
     act("trainer_guides", KeyCode::F9),
     act("plate", KeyCode::Comma),
+    // a helicopter's: the cyclic's beep trim sideways and the force trim
+    // release, both engine main switches a step up or down (OFF, IDLE,
+    // FLT), the rotor brake, the AFCS's stability augmentation on or off
+    act("trim_left", KeyCode::Numpad4),
+    act("trim_right", KeyCode::Numpad6),
+    act("trim_release", KeyCode::Numpad5),
+    act("eng_up", KeyCode::NumpadAdd),
+    act("eng_down", KeyCode::NumpadSubtract),
+    act("rotor_brake", KeyCode::NumpadMultiply),
+    act("sas", KeyCode::NumpadDivide),
     Action { id: "pause_menu", key: KeyCode::Escape, keyboard: false },
     Action { id: "flight_panel", key: KeyCode::Tab, keyboard: false },
 ];

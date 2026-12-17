@@ -24,7 +24,9 @@ pub mod f22;
 pub mod f4;
 pub mod fa18;
 pub mod g650;
+pub mod h145;
 pub mod pa28;
+pub mod rotorcraft;
 pub mod sr71;
 pub mod starship;
 pub mod x15;
@@ -114,7 +116,7 @@ pub fn animated_hotspots(controls: &[(Hotspot, Option<usize>)], pose: &[glam::Ma
 }
 
 /// The types built into the game, in the order the menu lists them.
-pub static BUILTIN: [&Spec; 18] = [&c172::SPEC, &dr400::SPEC, &pa28::SPEC, &bonanza::SPEC, &b747::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &b2::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &x15::SPEC, &g650::SPEC, &a350::SPEC, &a320::SPEC, &a380::SPEC];
+pub static BUILTIN: [&Spec; 19] = [&c172::SPEC, &dr400::SPEC, &pa28::SPEC, &bonanza::SPEC, &b747::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &b2::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &x15::SPEC, &g650::SPEC, &a350::SPEC, &a320::SPEC, &a380::SPEC, &h145::SPEC];
 
 /// Types added while the game runs: JSBSim aircraft the player downloaded
 /// (see hangar.rs), each flying with a stand-in from `BUILTIN` as its body.
@@ -479,6 +481,8 @@ pub enum Engine {
     Rocket(Rocket),
     /// a rocket motor in an aeroplane
     Motor(Motor),
+    /// a helicopter's engines, described by `Spec::rotor` (`Rotorcraft::power`)
+    Rotor,
 }
 
 /// The handling: angular accelerations straight from dynamic pressure (see
@@ -632,6 +636,9 @@ pub enum Sound {
     /// four turboprops: the propellers' drone at their blade-passing
     /// frequency and the turbines' whine (audio.rs `Turboprop`)
     Turboprop,
+    /// a helicopter: rotor, fan, turbines and gearbox from its `Rotorcraft`
+    /// and its state (audio/rotor.rs)
+    Rotor,
 }
 
 /// A heat-seeking missile on a hardpoint: the model piece that is the loaded
@@ -704,6 +711,7 @@ pub fn liveries(spec: &Spec) -> &'static [Livery] {
     else if std::ptr::eq(spec, &dr400::SPEC) { dr400::LIVERIES }
     else if std::ptr::eq(spec, &bonanza::SPEC) { bonanza::LIVERIES }
     else if std::ptr::eq(spec, &pa28::SPEC) { pa28::LIVERIES }
+    else if std::ptr::eq(spec, &h145::SPEC) { h145::LIVERIES }
     else if std::ptr::eq(spec, &b747::SPEC) { b747::LIVERIES }
     else if std::ptr::eq(spec, &g650::SPEC) { g650::LIVERIES }
     else if std::ptr::eq(spec, &a320::SPEC) { a320::LIVERIES }
@@ -919,31 +927,15 @@ pub struct Spec {
     /// chase camera distance and the size of its own fine shadow map (m)
     pub cam_dist: f64,
     pub shadow_r: f32,
-    /// a helicopter's rotors (plane/heli.rs flies it instead of the wing)
-    pub rotor: Option<Rotor>,
+    /// a helicopter: its rotors, engines and limits (`rotorcraft.rs`); the
+    /// rotorcraft model (plane/heli/) flies it instead of the wing, and its
+    /// `engine` is `Engine::Rotor`
+    pub rotor: Option<&'static rotorcraft::Rotorcraft>,
     /// floats instead of wheels: its legs are pontoons that ride on water and slide on land
     pub floats: bool,
     pub sound: Sound,
 }
 
-/// A helicopter's rotors (plane/heli.rs).
-#[derive(Clone, Debug)]
-pub struct Rotor {
-    /// main rotor radius (m) and its governed speed (rpm)
-    pub radius: f64,
-    pub rpm: f64,
-    /// the most thrust it gives at sea level, full collective, governed speed (N)
-    pub thrust: f64,
-    /// the main rotor's hub and the tail rotor's, body frame
-    pub hub: DVec3,
-    pub tail: DVec3,
-    /// the fuselage's drag area (m²), the cyclic's authority (rad/s² at full stick), the pedals' torque (N m)
-    pub drag_area: f64,
-    pub cyclic: f64,
-    pub pedal: f64,
-    /// never exceed, true airspeed (m/s)
-    pub vne: f64,
-}
 
 /// A downloaded JSBSim aircraft behind a `Spec`.
 pub struct Origin {
@@ -961,6 +953,18 @@ impl std::fmt::Debug for Spec {
 }
 
 impl Spec {
+    /// How far its propeller or rotor at `rate` (rad/s) has gone from blades
+    /// to a blur (0 blades only, 1 the blur only): a propeller's from 30 to
+    /// 55 rad/s; a helicopter's main rotor's, five times slower and wider
+    /// blades, from 6 to 14 rad/s (its blur disc then shows the blades'
+    /// streaks itself until they would strobe: plane.wgsl `rotor_disc`).
+    pub fn prop_blur(&self, rate: f64) -> f32 {
+        if self.rotor.is_some() {
+            ((rate - 6.0) / 8.0).clamp(0.0, 1.0) as f32
+        } else {
+            ((rate - 30.0) / 25.0).clamp(0.0, 1.0) as f32
+        }
+    }
     /// The heat-seeking missiles it carries, if any. (Only the Hornet has
     /// them modelled; other types get an empty list.)
     pub fn missiles(&self) -> &'static [MissileStation] {
@@ -1002,7 +1006,7 @@ impl Spec {
     /// its fuel controls and a starter, as a jet's are; `Engine::Fan` for
     /// the fans themselves).
     pub fn is_jet(&self) -> bool {
-        matches!(self.engine, Engine::Fan(_) | Engine::Motor(_))
+        matches!(self.engine, Engine::Fan(_) | Engine::Motor(_)) || self.rotor.is_some_and(|r| r.power.kind == rotorcraft::EngineKind::Turboshaft)
     }
     /// A rocket-powered aeroplane (`Engine::Motor`).
     pub fn motor(&self) -> Option<&Motor> {

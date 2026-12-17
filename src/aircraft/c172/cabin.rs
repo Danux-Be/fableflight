@@ -1333,7 +1333,11 @@ pub const MOUSE_ACTIONS: &[&str] = &["prop_up", "prop_down", "cowl_open", "cowl_
     // (a yoke's AP DISC button, the G650's; the A350's sidestick take-over and A/THR instinctive disconnect pushbuttons)
     "ap_disc", "athr_disc",
     // (the Archer's overhead rockers: the fuel pump, the navigation lights, the strobes and the two magnetos)
-    "fuel_pump", "nav_lights", "strobes", "mag_left", "mag_right"];
+    "fuel_pump", "nav_lights", "strobes", "mag_left", "mag_right",
+    // (a helicopter's engine main switches, each a step up or down: the H145's ENG 1 and ENG 2, OFF, IDLE, FLT)
+    "eng1_up", "eng1_down", "eng2_up", "eng2_down",
+    // (the H145's overhead: the generators and the fuel prime pumps)
+    "gen_1", "gen_2", "prime_pump_1", "prime_pump_2"];
 
 pub fn action_label(id: &str) -> &str {
     crate::i18n::try_tr(&format!("action.{id}")).unwrap_or(id)

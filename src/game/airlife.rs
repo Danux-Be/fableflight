@@ -101,13 +101,18 @@ impl Game {
             pup.gear_down = true;
             pup.throttle = f.throttle as f64;
             pup.on_ground = f.ground;
-            pup.prop_rate = 75.0 + 200.0 * pup.throttle;
-            pup.prop = (pup.prop + pup.prop_rate * dt).rem_euclid(std::f64::consts::TAU * 1000.0);
+            if spec.rotor.is_some() {
+                // (a helicopter's rotor at its governed speed)
+                pup.heli_follow_prop(true, dt);
+            } else {
+                pup.prop_rate = 75.0 + 200.0 * pup.throttle;
+                pup.prop = (pup.prop + pup.prop_rate * dt).rem_euclid(std::f64::consts::TAU * 1000.0);
+            }
             pup.t += dt;
             let mut pose = std::mem::take(&mut self.airlife_pose);
             pup.pose_into(&model.pieces, &mut pose);
             let base = Mat4::from_rotation_translation(pup.rot.as_quat(), (pup.pos - cam).as_vec3());
-            let blur = ((pup.prop_rate - 30.0) / 25.0).clamp(0.0, 1.0) as f32;
+            let blur = spec.prop_blur(pup.prop_rate);
             let tl = self.time + f.id as f64 * 0.37;
             let strobe = { let s = tl.rem_euclid(1.3); if s < 0.045 || (s > 0.16 && s < 0.2) { 1.0 } else { 0.0 } };
             let beacon = (1.0 - ((tl * 1.1).rem_euclid(1.0) - 0.15).abs() * 7.0).max(0.0) as f32;
@@ -123,7 +128,7 @@ impl Game {
                 if hide || (!close && inner[i]) {
                     continue;
                 }
-                objs.push(DrawObj { mesh: mesh[i], model: base * pose[i], tint: [blur, 0.0, 0.0, 0.0], glow: [0.0, spec.id as f32, 0.0, 0.0], params, cast: 0b11, glass: p.glass, cut: cut[i], cabin: [1.0, 0.0, 0.0, 0.0], ..DrawObj::DEFAULT });
+                objs.push(DrawObj { mesh: mesh[i], model: base * pose[i], tint: [blur, 0.0, 0.0, 0.0], glow: [0.0, spec.id as f32, 0.0, 0.0], params, cast: 0b11, glass: p.glass, cut: cut[i], cabin: [1.0, 0.0, 0.0, 0.0], rotor: if matches!(p.role, airframe::Role::Blade(_) | airframe::Role::RotorDisc | airframe::Role::TailRotor) { pup.rotor_draw(p.role) } else { [[0.0; 4]; 3] }, ..DrawObj::DEFAULT });
             }
             self.airlife_pose = pose;
             drawn.push(f.id);

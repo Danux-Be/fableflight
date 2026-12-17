@@ -660,6 +660,7 @@ struct ObjU {
     cabin: [f32; 4],
     dome: [f32; 4],
     panel: [f32; 4],
+    rotor: [[f32; 4]; 3],
 }
 const _: () = assert!(std::mem::size_of::<ObjU>() <= OBJ_STRIDE as usize);
 
@@ -922,7 +923,8 @@ fn split_instruments(verts: &[PartVertex], idx: &[u32]) -> (Vec<u32>, u32) {
 /// A380's (deck380.wgsl): in the generic shader they grew it past what the
 /// Windows CI's WARP survives (device lost). (Only displays: such a kind's
 /// instrument faces, `mat::GAUGE`, would be drawn blank.)
-pub const OWN_DISPLAYS: [u32; 1] = [15];
+/// The H145's Helionix displays (deck145.wgsl) likewise, from the start.
+pub const OWN_DISPLAYS: [u32; 2] = [15, 18];
 
 /// the aircraft shader source with its kind fixed and the instrument faces left out.
 pub fn specialise(src: &str, kind: u32) -> String {
@@ -1237,10 +1239,13 @@ pub struct DrawObj {
     pub dome: [f32; 4],
     /// where the panel's displays glow from (body frame), and how much of the panel is screens
     pub panel: [f32; 4],
+    /// a helicopter's rotor blade or blur disc: how it bends and blurs
+    /// (`Plane::rotor_draw`, plane.wgsl `blade_bend` and `rotor_disc`)
+    pub rotor: [[f32; 4]; 3],
 }
 
 impl DrawObj {
-    pub const DEFAULT: DrawObj = DrawObj { mesh: 0, model: Mat4::IDENTITY, tint: [0.0; 4], glow: [0.0; 4], params: [[0.0; 4]; 6], cast: 0, glass: false, cut: false, tear: [[0.0; 4]; 2], dmg: [0.0; 4], dmg2: [0.0; 4], crumple: [0.0; 4], crumple_dir: [0.0; 4], pose: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], flex: 0.0, cabin: [0.0; 4], dome: [0.0; 4], panel: [0.0; 4] };
+    pub const DEFAULT: DrawObj = DrawObj { mesh: 0, model: Mat4::IDENTITY, tint: [0.0; 4], glow: [0.0; 4], params: [[0.0; 4]; 6], cast: 0, glass: false, cut: false, tear: [[0.0; 4]; 2], dmg: [0.0; 4], dmg2: [0.0; 4], crumple: [0.0; 4], crumple_dir: [0.0; 4], pose: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], flex: 0.0, cabin: [0.0; 4], dome: [0.0; 4], panel: [0.0; 4], rotor: [[0.0; 4]; 3] };
 }
 
 #[derive(Clone)]
@@ -2681,7 +2686,7 @@ impl Renderer {
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{common}\n{src}").into()) });
         let facade = include_str!("shaders/facade.wgsl");
         let sky = include_str!("shaders/sky.wgsl");
-        let obj_src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("shaders/plane.wgsl"), crate::aircraft::b747::deck::strings_wgsl(), include_str!("shaders/deck747.wgsl"), include_str!("shaders/pit18.wgsl"), include_str!("shaders/deck650.wgsl"), include_str!("shaders/deck350.wgsl"), include_str!("shaders/skin320.wgsl"), include_str!("shaders/deck380.wgsl"), include_str!("shaders/skin380.wgsl"));
+        let obj_src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("shaders/plane.wgsl"), crate::aircraft::b747::deck::strings_wgsl(), include_str!("shaders/deck747.wgsl"), include_str!("shaders/pit18.wgsl"), include_str!("shaders/deck650.wgsl"), include_str!("shaders/deck350.wgsl"), include_str!("shaders/skin320.wgsl"), include_str!("shaders/deck380.wgsl"), include_str!("shaders/skin380.wgsl"), include_str!("shaders/deck145.wgsl"));
         // Spawn a scoped shader/pipeline worker with a 16 MB stack: Rust's 2 MB
         // default on Windows is tight for Naga / DXC / driver shader compilers.
         fn spawn_shader<'scope, 'env, F, T>(s: &'scope std::thread::Scope<'scope, 'env>, name: &str, f: F) -> std::thread::ScopedJoinHandle<'scope, T>
@@ -5580,7 +5585,7 @@ impl Renderer {
         let stride = OBJ_STRIDE as usize;
         let mut blob = vec![0u8; n_objs * stride];
         for (i, o) in f.objs.iter().take(n_objs).enumerate() {
-            let u = ObjU { model: o.model.to_cols_array_2d(), tint: o.tint, glow: o.glow, params: o.params, tear: o.tear, dmg: o.dmg, dmg2: o.dmg2, crumple: o.crumple, crumple_dir: o.crumple_dir, pose: o.pose, flex: [o.flex, 0.0, 0.0, 0.0], cabin: o.cabin, dome: o.dome, panel: o.panel };
+            let u = ObjU { model: o.model.to_cols_array_2d(), tint: o.tint, glow: o.glow, params: o.params, tear: o.tear, dmg: o.dmg, dmg2: o.dmg2, crumple: o.crumple, crumple_dir: o.crumple_dir, pose: o.pose, flex: [o.flex, 0.0, 0.0, 0.0], cabin: o.cabin, dome: o.dome, panel: o.panel, rotor: o.rotor };
             blob[i * stride..i * stride + std::mem::size_of::<ObjU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
         q.write_buffer(&self.obj_ub, 0, &blob);

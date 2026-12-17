@@ -775,6 +775,11 @@ fn engine_line(spec: &Spec) -> String {
         aircraft::Engine::Fan(f) => t!("hangar.kn_jet", f.n, f.thrust / 1000.0),
         aircraft::Engine::Rocket(r) => t!("hangar.rocket_engines", r.stages[0].n),
         aircraft::Engine::Motor(m) => t!("hangar.kn_rocket_motor", m.thrust(1.0, 101_325.0) / 1000.0, m.thrust_vac / 1000.0),
+        aircraft::Engine::Rotor => match spec.rotor {
+            Some(rc) if rc.power.kind == aircraft::rotorcraft::EngineKind::Turboshaft => t!("hangar.kw_turboshaft", rc.power.count, rc.power.p_100 / 1000.0),
+            Some(rc) => t!("hangar.hp_piston", rc.power.p_100 / 745.7),
+            None => String::new(),
+        },
     }
 }
 

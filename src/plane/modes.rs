@@ -425,7 +425,8 @@ fn every_aircraft_can_be_rigged_from_its_spec() {
     for spec in crate::aircraft::list() {
         // (Nor the X-15: a rocket with a minute and a half of propellant,
         // gliding the rest of the way, it holds no height at its pattern speed.)
-        if spec.rocket().is_some() || spec.motor().is_some() {
+        // (and not a helicopter: no wing rig, its rotor is plane/heli's)
+        if spec.rocket().is_some() || spec.motor().is_some() || spec.rotor.is_some() {
             continue;
         }
         let rig: &'static aero::Rig = Box::leak(Box::new(aero::Rig::derive(spec)));

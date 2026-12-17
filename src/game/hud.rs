@@ -459,6 +459,26 @@ impl Game {
                 if p.g_load.abs() > 5.0 {
                     warn.push(("OVER G", if p.dmg.fatigue > 1.2 { red } else { amber }));
                 }
+                // A helicopter's: the rotor's speed, the vortex ring state,
+                // retreating blade stall, the mast moment, the Fenestron's own
+                // ring state, an engine out, the engines past their rating.
+                if let Some(h) = p.heli() {
+                    let w = &h.warn;
+                    for (on, text, col) in [
+                        (w.low_nr, "LOW ROTOR RPM", red),
+                        (w.high_nr, "HIGH ROTOR RPM", red),
+                        (w.vrs, "VORTEX RING STATE", red),
+                        (w.rbs, "RETREATING BLADE STALL", red),
+                        (w.mast, "MAST MOMENT", amber),
+                        (w.tail, "TAIL ROTOR EFFECTIVENESS", amber),
+                        (w.over_power, "ENGINE LIMIT", red),
+                        (w.eng_out && !p.on_ground, "ONE ENGINE INOPERATIVE", amber),
+                    ] {
+                        if on {
+                            warn.push((text, col));
+                        }
+                    }
+                }
                 // (a glider has no engine and no fuel to warn of)
                 let powered = p.spec.fuel_kg > 0.0;
                 if powered && p.fuel <= 0.0 {

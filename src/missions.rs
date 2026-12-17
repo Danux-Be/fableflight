@@ -230,6 +230,12 @@ pub static ALL: &[Mission] = &[
         st("Fly the circuit and land back on runway 30: aim for the touchdown zone, on the centreline.", Goal::LandAt("KHAF")),
         st("Brake to a stop. The examiner marks the landing.", Goal::Stopped),
     ] },
+    Mission { id: "e_heli", cat: Cat::Exam, title: "Helicopter checkride", brief: "Lift the H145 off runway 30 at Half Moon Bay, climb out, come back and set it down gently.", aircraft: "h145", airport: "KHAF", runway: Some("30"), start: Start::Runway, hour: 10.0, weather: Some("clear"), cold: false, steps: &[
+        st("Raise the collective (hold Left Shift) and lift into a hover.", Goal::Airborne),
+        st("Ease the cyclic forward and climb to 500 feet above the ground.", Goal::AglAbove(500.0)),
+        st("Come back over the runway and set it down gently.", Goal::LandAt("KHAF")),
+        st("Collective down, settle.", Goal::Stopped),
+    ] },
     Mission { id: "e_ir", cat: Cat::Exam, title: "Instrument rating checkride", brief: "The ILS to San Francisco 28R by hand, in cloud, down to the minimums.", aircraft: "c172", airport: "KSFO", runway: Some("28R"), start: Start::Air { nm: 10.0, bearing: 110.0, ft: 3000.0, kt: 95.0 }, hour: 15.0, weather: Some("overcast"), cold: false, steps: &[
         st("NAV 1 is on the ILS. Keep the autopilot off: follow the localizer and the glide slope by hand.", Goal::Read(8.0)),
         st("Fly the needles down to 1,000 feet above the ground.", Goal::AglBelow(1000.0)),

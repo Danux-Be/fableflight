@@ -117,6 +117,17 @@ pub struct Damage {
     pub fin: f32,
     /// 1 both blades, 0.5 one blade snapped, 0 gone
     pub prop: f32,
+    /// a helicopter's main rotor blades: the fraction of each one's span
+    /// that is left (1 whole, 0 gone; `Role::Blade`), and its Fenestron or
+    /// tail rotor (1 whole, 0 gone; `Role::TailRotor`)
+    pub blades: [f32; MAX_BLADES],
+    pub tail_rotor: f32,
+    /// the mast has sheared: the rotor head and whatever was left of the
+    /// blades are gone (`Role::RotorHead`)
+    pub mast: bool,
+    /// how far each skid (left, right) has spread and sagged after a hard
+    /// landing (m the fuselage sits lower; past `SKID_COLLAPSED` it has collapsed)
+    pub skid: [f32; 2],
     /// engine health: below 1 it leaks oil and loses power, at 0 it has seized
     pub engine: f32,
     /// each landing gear leg still attached (see `Spec::gear`)
@@ -142,6 +153,11 @@ pub struct Damage {
     pub crumple_dir: [f32; 4],
 }
 
+/// The most main rotor blades the damage model keeps track of.
+pub const MAX_BLADES: usize = 8;
+/// A skid sagged this far (m) has collapsed (the belly is on the ground).
+pub const SKID_COLLAPSED: f32 = 0.40;
+
 impl Damage {
     pub fn new(spec: &'static Spec) -> Self {
         Self {
@@ -159,6 +175,10 @@ impl Damage {
             rudder: 1.0,
             fin: 1.0,
             prop: 1.0,
+            blades: [1.0; MAX_BLADES],
+            tail_rotor: 1.0,
+            mast: false,
+            skid: [0.0; 2],
             engine: 1.0,
             gear: [true; MAX_GEAR],
             oil: 0.0,
@@ -200,6 +220,11 @@ impl Damage {
             Role::Flap(s) => self.flap[s as usize] <= 0.0,
             Role::Rudder => self.rudder <= 0.0,
             Role::Prop => self.prop <= 0.0,
+            // (a blade's span left under its root's flexbeam: gone at the hub)
+            Role::Blade(k) => self.mast || self.blades[(k as usize).min(MAX_BLADES - 1)] <= 0.08,
+            Role::RotorHead => self.mast,
+            Role::RotorDisc => self.mast || self.blades.iter().take(self.spec.rotor.map_or(0, |rc| rc.main.blades)).all(|&b| b <= 0.08),
+            Role::TailRotor => self.tail_rotor <= 0.0,
             Role::Gear(i) => !self.gear[i as usize],
             Role::Canopy => !self.canopy,
             // Internal structure only shows once the skin over it is torn.
@@ -246,6 +271,16 @@ impl Damage {
                 _ => {}
             },
             _ => {
+                // A main rotor blade broken part way out: cut across its span
+                // (in the rest frame, where the blade's vertices are).
+                if let (Role::Blade(k), Some(rc)) = (p.role, self.spec.rotor) {
+                    let left = self.blades[(k as usize).min(MAX_BLADES - 1)];
+                    if left < 1.0 {
+                        let (r, _, _) = rc.main.blade_axes(k as usize);
+                        let hub = rc.main.hub.as_vec3();
+                        t[0] = Tear { jag: 0.04, ..Tear::new(r, r.dot(hub) + left * rc.main.radius as f32, 1.0) };
+                    }
+                }
                 if let (Role::Prop, crate::aircraft::Engine::Piston(pe)) = (p.role, &self.spec.engine) {
                     if self.prop > 0.0 && self.prop < 1.0 {
                         t[0] = Tear::new(Vec3::Y, pe.blade_break_y, 1.0);
@@ -348,6 +383,29 @@ impl Damage {
                 r.push(format!("{} GONE", leg.name));
             }
         }
+        if let Some(rc) = self.spec.rotor {
+            if self.mast {
+                r.push("MAIN ROTOR GONE".into());
+            } else {
+                for (k, b) in self.blades.iter().take(rc.main.blades).enumerate() {
+                    if *b <= 0.08 {
+                        r.push(format!("BLADE GONE {}", k + 1));
+                    } else if *b < 1.0 {
+                        r.push(format!("BLADE DAMAGED {} -{:.0}%", k + 1, (1.0 - b) * 100.0));
+                    }
+                }
+            }
+            if !self.tail.is_some() && self.tail_rotor <= 0.0 {
+                r.push(if rc.anti.kind == crate::aircraft::rotorcraft::AntiTorqueKind::Fenestron { "FENESTRON DESTROYED" } else { "TAIL ROTOR DESTROYED" }.into());
+            }
+            for (s, lr) in ["L", "R"].iter().enumerate() {
+                if self.skid[s] >= SKID_COLLAPSED {
+                    r.push(format!("{lr} SKID COLLAPSED"));
+                } else if self.skid[s] > 0.01 {
+                    r.push(format!("{lr} SKID SPREAD"));
+                }
+            }
+        }
         if self.oil > 0.25 {
             r.push("OIL ON WINDSHIELD".into());
         }
@@ -382,6 +440,14 @@ impl Damage {
                 "rudder" => self.rudder = v,
                 "fin" => self.fin = v,
                 "prop" => self.prop = v,
+                // a helicopter's blades (blade0 .. blade7: the span left, 0..1) and its Fenestron
+                b if b.starts_with("blade") && b[5..].parse::<usize>().is_ok_and(|k| k < MAX_BLADES) => self.blades[b[5..].parse::<usize>().unwrap_or(0)] = v,
+                "fenestron" | "tailrotor" => self.tail_rotor = v,
+                // the mast sheared (the main rotor gone), the skids sagged (m; 0.4 collapsed)
+                "mast" => self.mast = true,
+                "skids" => self.skid = [v.min(SKID_COLLAPSED); 2],
+                "lskid" => self.skid[0] = v.min(SKID_COLLAPSED),
+                "rskid" => self.skid[1] = v.min(SKID_COLLAPSED),
                 "engine" => self.engine = v,
                 "nosegear" => self.gear[0] = v > 0.5,
                 "lgear" => self.gear[1] = v > 0.5,
@@ -405,6 +471,8 @@ impl Damage {
                     }
                 }
                 "tail" => self.tail = tail_break(self.spec, v, 0.1, -0.1, 0.2),
+                // (a helicopter's own: `Plane::apply_damage`)
+                w if w.starts_with("warp") || w.starts_with("bend") || w.starts_with("fire") || (w.starts_with("eng") && w.len() > 3) || w == "seized" || w == "crash" => {}
                 other => log::warn!("unknown damage item {other}"),
             }
         }
@@ -497,11 +565,17 @@ pub struct ShedReq {
     pub own2: bool,
     /// let go rather than torn off (a rocket's spent stage): it keeps all its speed
     pub clean: bool,
+    /// `kick` is in the piece's own frame at rest, turned with it as it is
+    /// posed (a rotor blade's tangential speed, whatever its azimuth)
+    pub local: bool,
+    /// it spins about this axis (body frame, before the pose) at `spin`
+    /// rather than any way: a piece of a rotor carries on turning as the rotor did
+    pub axis: Option<Vec3>,
 }
 
 impl ShedReq {
     pub fn new(sel: Sel, tear: Tear, kick: Vec3, spin: f32) -> Self {
-        Self { sel, tear, tear2: Tear::NONE, kick, spin, rigid: false, pre: Mat4::IDENTITY, own2: false, clean: false }
+        Self { sel, tear, tear2: Tear::NONE, kick, spin, rigid: false, pre: Mat4::IDENTITY, own2: false, clean: false, local: false, axis: None }
     }
 }
 
@@ -596,9 +670,14 @@ impl Sheds {
         let mut first = true;
         for (i, local, tears, c, lo, hi, _) in picked {
             let p = &pieces[i];
-            let (origin, ext, jitter, omega, seed) = whole.unwrap_or_else(|| (c, hi - lo, rng.dir() * 1.5, rng.dir().as_dvec3() * (req.spin * rng.range(0.6, 1.3)) as f64, rng.f()));
+            let (origin, ext, jitter, mut omega, seed) = whole.unwrap_or_else(|| (c, hi - lo, rng.dir() * 1.5, rng.dir().as_dvec3() * (req.spin * rng.range(0.6, 1.3)) as f64, rng.f()));
+            if let Some(ax) = req.axis {
+                // (turning on about the rotor's axis, wobbling a little as it tumbles off)
+                omega = rot * (ax * req.spin + rng.dir() * req.spin * 0.12).as_dvec3();
+            }
             let wpos = pos + rot * origin.as_dvec3();
-            let kick = rot * (req.kick + jitter).as_dvec3();
+            let k_body = if req.local { local.transform_vector3(req.kick) } else { req.kick };
+            let kick = rot * (k_body + jitter).as_dvec3();
             let jag = [tears[0].jag, tears[1].jag].into_iter().fold(0.0f32, f32::max);
             self.items.push(Shed {
                 mesh: piece_mesh[i],
@@ -729,7 +808,9 @@ impl Sheds {
         Some((Mat4::from_translation((s.pos - cam).as_vec3()) * Mat4::from_quat(s.rot.as_quat()) * Mat4::from_translation(-s.origin), s.age))
     }
 
-    pub fn draw(&self, cam: DVec3, params: [[f32; 4]; 6], objs: &mut Vec<DrawObj>) {
+    pub fn draw(&self, cam: DVec3, mut params: [[f32; 4]; 6], objs: &mut Vec<DrawObj>) {
+        // (cut off from the bus, its lights are out)
+        params[5] = [0.0; 4];
         for s in &self.items {
             let o = s.pos - cam;
             if o.length_squared() > 3000.0 * 3000.0 {

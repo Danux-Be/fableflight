@@ -931,12 +931,11 @@ impl Page {
 
 /// Keyboard and mouse: (keys, what they do). Shown on F1 and the Controls page.
 pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
-    ("FLYING", &[
+    ("AIRPLANE", &[
         ("W / S", "pitch down / up"),
         ("A / D", "roll left / right"),
         ("Q / E", "rudder left / right"),
         ("Shift / Ctrl", "throttle up / down"),
-        ("\\", "mouse yoke: the pointer flies, the wheel is the throttle"),
         ("Space", "boost"),
         ("B", "wheel brakes"),
         ("F / V", "flaps down / up a notch"),
@@ -947,13 +946,29 @@ pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
         ("K", "set the heading indicator to the compass"),
         ("Num 7 / Num 1", "trim nose down / up"),
         ("F4", "start / stop the engine (automatic)"),
-        ("Ins", "battery master switch"),
         ("I", "magnetos on / off (jets: fuel controls)"),
         ("O", "starter (hold; jets: engage)"),
         ("Page Up / Down", "mixture richer / leaner"),
+        (".", "parking brake"),
+    ]),
+    ("HELICOPTER", &[
+        ("W / S", "cyclic: nose down / up"),
+        ("A / D", "cyclic: roll left / right"),
+        ("Q / E", "pedals: yaw left / right"),
+        ("Shift / Ctrl", "collective up / down"),
+        ("Num 7 / Num 1", "beep trim nose down / up"),
+        ("Num 4 / Num 6", "beep trim left / right"),
+        ("Num 5", "force trim release (hold)"),
+        ("F4", "start / stop the engines (automatic)"),
+        ("Num + / Num -", "engine main switches up / down"),
+        ("Num *", "rotor brake"),
+        ("Num /", "stability augmentation (AFCS) on / off"),
+    ]),
+    ("ALL AIRCRAFT", &[
+        ("\\", "mouse yoke: the pointer flies, the wheel is the throttle"),
+        ("Ins", "battery master switch"),
         ("[ / ]", "OBS course left / right"),
         ("X", "altimeter to the QNH"),
-        (".", "parking brake"),
         ("F10", "panel and instrument lights"),
         ("End", "cockpit dome light"),
         ("Caps Lock", "push to talk to atc (hold)"),
@@ -1525,12 +1540,14 @@ fn keyboard_sections(words: &[String]) -> Vec<Section> {
         .collect()
 }
 
-/// The gamepad's part: its flying layout as bound now, then the menus and the globe.
+/// The gamepad's part: its flying layout as bound now, in an airplane and in a helicopter, then the menus and the globe.
 fn gamepad_sections(words: &[String]) -> Vec<Section> {
     let mut out = Vec::new();
-    let title = tr_en("GAMEPAD · FLYING");
-    let fly: Vec<_> = crate::padmap::flying_rows().into_iter().filter(|(k, w)| matches(words, &[k, w, title])).collect();
-    out.push((title.to_string(), fly));
+    for (title, heli) in [("GAMEPAD · AIRPLANE", false), ("GAMEPAD · HELICOPTER", true)] {
+        let title = tr_en(title);
+        let fly: Vec<_> = crate::padmap::flying_rows(heli).into_iter().filter(|(k, w)| matches(words, &[k, w, title])).collect();
+        out.push((title.to_string(), fly));
+    }
     for (title, rows) in PAD_MENUS {
         let rows = rows
             .iter()
@@ -1630,23 +1647,19 @@ pub fn controls_list(ui: &mut egui::Ui) {
             }
         }
     }
-    // Two columns where there is room, else one; the sections shared out evenly.
+    // Two columns where there is room, else one; each section goes under the
+    // shorter column, so the airplane's and the helicopter's stand side by side.
     let cols = if width >= 640.0 { 2 } else { 1 };
-    let total: usize = sections.iter().map(|s| s.1.len() + 2).sum();
-    let mut split = sections.len();
-    if cols == 2 {
-        let mut acc = 0;
-        for (i, s) in sections.iter().enumerate() {
-            if acc > 0 && acc + (s.1.len() + 2) / 2 > total / 2 {
-                split = i;
-                break;
-            }
-            acc += s.1.len() + 2;
-        }
+    let mut parts: [Vec<&Section>; 2] = Default::default();
+    let mut tall = [0; 2];
+    for s in &sections {
+        let i = (cols == 2 && tall[1] < tall[0]) as usize;
+        tall[i] += s.1.len() + 2;
+        parts[i].push(s);
     }
     let gap = 24.0;
     let col_w = (width - gap * (cols - 1) as f32) / cols as f32;
-    let column = |ui: &mut egui::Ui, part: &[Section]| {
+    let column = |ui: &mut egui::Ui, part: &[&Section]| {
         ui.set_width(col_w);
         for (title, rows) in part {
             heading(ui, title);
@@ -1666,9 +1679,9 @@ pub fn controls_list(ui: &mut egui::Ui) {
     };
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        ui.vertical(|ui| column(ui, &sections[..split]));
+        ui.vertical(|ui| column(ui, &parts[0]));
         if cols == 2 {
-            ui.vertical(|ui| column(ui, &sections[split..]));
+            ui.vertical(|ui| column(ui, &parts[1]));
         }
     });
 }
@@ -1784,6 +1797,15 @@ mod search_tests {
         assert!(keyboard_sections(&search_words("f12")).iter().any(|s| s.1.iter().any(|r| r.1 == "screenshot")));
         assert!(keyboard_sections(&search_words("zzzz")).is_empty());
         assert!(!gamepad_sections(&[]).is_empty());
+    }
+
+    #[test]
+    fn airplane_and_helicopter_have_their_own_sections() {
+        // (the English table itself: other tests switch the language)
+        let words = |t: &str| CONTROLS.iter().find(|s| s.0 == t).unwrap().1.iter().map(|r| r.1).collect::<Vec<_>>().join("\n");
+        let (plane, heli) = (words("AIRPLANE"), words("HELICOPTER"));
+        assert!(plane.contains("throttle") && plane.contains("flaps") && !plane.contains("collective"));
+        assert!(heli.contains("collective") && heli.contains("rotor brake") && !heli.contains("flaps") && !heli.contains("throttle"));
     }
 
     #[test]

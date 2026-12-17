@@ -379,6 +379,9 @@ pub fn cruise_for(spec: &crate::aircraft::Spec, dep: (f64, f64), arr: (f64, f64)
         // (B-2A: 50,000 ft ceiling, USAF fact sheet; cruising lower when heavy)
         "b2" => 41_000.0,
         _ if spec.is_jet() => 37_000.0,
+        // (a helicopter goes low: unpressurised, and slower up high; a
+        // working altitude rather than its ceiling)
+        _ if spec.rotor.is_some() => 3_500.0,
         _ => 9_500.0,
     };
     let east = course(dep, arr) < 180.0;

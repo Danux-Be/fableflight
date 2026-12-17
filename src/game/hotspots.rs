@@ -228,6 +228,7 @@ impl Game {
                 if !self.ap.on || self.ap.lat != m { "OFF".into() } else if self.ap.nav_cap { "ON".into() } else { t!("game.armed").into() }
             }
             "ap_vs" | "ap_vs_up" => format!("VS {:+.0} ft/min{}", self.ap.vs * 196.85, if self.ap.on && self.ap.vert == autopilot::Vert::Vs { "" } else { " (off)" }),
+            "ap_at" if p.heli().is_some() => format!("IAS {} · {:.0} kt", on_off(self.ap.on && self.ap.at), self.ap.spd * 1.943_84),
             "ap_at" | "ap_spd_up" => format!("A/T {} · {:.0} kt", on_off(self.ap.at), self.ap.spd * 1.943_84),
             "parking_brake" => on_off(p.parking_brake).into(),
             "mixture_rich" => format!("{:.0} %", p.mixture * 100.0),
@@ -238,6 +239,16 @@ impl Game {
             "flaps_up" if self.spec.lever.is_some() => self.spec.lever.as_ref()?.notch(p.flap_set).into(),
             "speedbrake" if self.spec.chute.is_some() => if p.chute_spent { "JETTISONED" } else if p.speedbrake > 0.0 { "DEPLOYED" } else { "PACKED" }.into(),
             "flaps_up" => format!("{:.0}°", self.spec.flaps.get(p.flap_set as usize).copied().unwrap_or(0.0)),
+            // A helicopter's cyclic: the trim (stick units as percent of the
+            // travel, fore and aft + aft, sideways + right) and what the AFCS holds.
+            "trim_up" | "trim_down" | "trim_right" | "trim_left" if p.heli().is_some() => {
+                let t = p.heli()?.trim;
+                if id.starts_with("trim_r") || id.starts_with("trim_l") { format!("{:+.0} %", t.z * 100.0) } else { format!("{:+.0} %", t.x * 100.0) }
+            }
+            "trim_release" if p.heli().is_some() => {
+                let a = &p.heli()?.afcs;
+                if !a.sas { "SAS OFF".into() } else if a.att.is_some() { "ATT HOLD".into() } else { "FREE".into() }
+            }
             "trim_down" => format!("{:+.1}°", p.trim_deg()),
             "obs_right" => format!("OBS {:03.0}°", self.radios.obs),
             "gear" => if p.gear_down { t!("game.down") } else { t!("game.up") }.into(),
@@ -245,6 +256,11 @@ impl Game {
             "cowl_open" => format!("{:.0} %", p.cowl_flaps * 100.0),
             "landing_lights" => on_off(p.landing_lights).into(),
             "fuel_pump" => on_off(p.switches & 1 != 0).into(),
+            "gen_1" | "gen_2" | "prime_pump_1" | "prime_pump_2" => {
+                use aircraft::h145::cockpit::bits;
+                let b = match id { "gen_1" => bits::GEN_1, "gen_2" => bits::GEN_2, "prime_pump_1" => bits::PUMP_1, _ => bits::PUMP_2 };
+                on_off(p.switches >> b & 1 != 0).into()
+            }
             "nav_lights" => on_off(p.switches & 2 != 0).into(),
             "strobes" => on_off(p.switches & 4 != 0).into(),
             "mag_left" | "mag_right" => format!("{}{}", on_off(p.pair_on(0, (id == "mag_right") as usize)), if p.starter_on || p.cranking { " · START" } else { "" }),
@@ -265,6 +281,18 @@ impl Game {
             "baro_qnh" => format!("{:.0} hPa", self.radios.setting(self.wx.qnh)),
             // (The Hornet's MASTER ARM switch.)
             "master_arm" => if self.weapons.armed { "ARM" } else { "SAFE" }.into(),
+            // A helicopter's engine main switches and its engines, the rotor brake, the AFCS.
+            "eng1_up" | "eng2_up" | "eng_up" => {
+                let h = p.heli()?;
+                let show = |e: &crate::plane::heli::EngineState| format!("{} · {:?}", e.switch.label(), e.phase).to_uppercase();
+                match id {
+                    "eng1_up" => show(h.engines.first()?),
+                    "eng2_up" => show(h.engines.get(1)?),
+                    _ => h.engines.iter().map(show).collect::<Vec<_>>().join(" / "),
+                }
+            }
+            "rotor_brake" => on_off(p.heli()?.rotor_brake).into(),
+            "sas" => on_off(p.heli()?.afcs.sas).into(),
             _ => return None,
         })
     }
@@ -543,6 +571,12 @@ impl Game {
             "fuel_pump" => self.plane.switches ^= 1,
             "nav_lights" => self.plane.switches ^= 2,
             "strobes" => self.plane.switches ^= 4,
+            // The H145's generators and fuel prime pumps (aircraft::h145::cockpit::bits).
+            "gen_1" | "gen_2" | "prime_pump_1" | "prime_pump_2" => {
+                use aircraft::h145::cockpit::bits;
+                let b = match id { "gen_1" => bits::GEN_1, "gen_2" => bits::GEN_2, "prime_pump_1" => bits::PUMP_1, _ => bits::PUMP_2 };
+                self.plane.switches ^= 1 << b;
+            }
             "mag_left" => self.pair_switch("fuel_control_l"),
             "mag_right" => self.pair_switch("fuel_control_r"),
             "ap_vs" if !self.crashed => self.ap_vert(autopilot::Vert::Vs),
@@ -558,6 +592,11 @@ impl Game {
             "nd_range_up" => self.plane.nd_range = (self.plane.nd_range + 1).min(7),
             "nd_range_down" => self.plane.nd_range = self.plane.nd_range.saturating_sub(1),
             "bat_2" => self.pair_switch("battery_r"),
+            // A helicopter's engine main switches, one at a time.
+            "eng1_up" | "eng1_down" | "eng2_up" | "eng2_down" => {
+                let which = if id.starts_with("eng1") { 0 } else { 1 };
+                self.plane.heli_switch(Some(which), id.ends_with("_up"));
+            }
             // A yoke's AP DISC button (the G650's), the A350's sidestick
             // take-over pushbuttons and the A/THR instinctive disconnect
             // pushbuttons on its thrust levers: they only ever disconnect

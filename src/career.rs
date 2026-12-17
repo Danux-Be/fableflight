@@ -26,10 +26,11 @@ pub enum Lic {
     Night,
     Multi,
     Aero,
+    Heli,
 }
 
 /// in the order the training page shows them.
-pub const LICS: [Lic; 10] = [Lic::Ppl, Lic::Night, Lic::Ir, Lic::Multi, Lic::Cpl, Lic::Aero, Lic::BizJet, Lic::Atpl, Lic::Airliner, Lic::Display];
+pub const LICS: [Lic; 11] = [Lic::Ppl, Lic::Heli, Lic::Night, Lic::Ir, Lic::Multi, Lic::Cpl, Lic::Aero, Lic::BizJet, Lic::Atpl, Lic::Airliner, Lic::Display];
 
 /// what a licence needs.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -58,6 +59,7 @@ impl Lic {
             Lic::BizJet => "Business jet type rating",
             Lic::Airliner => "Boeing 747 type rating",
             Lic::Display => "Air display team",
+            Lic::Heli => "Helicopter pilot",
             Lic::Night => "Night rating",
             Lic::Multi => "Multi-engine rating",
             Lic::Aero => "Aerobatic rating",
@@ -73,6 +75,7 @@ impl Lic {
             Lic::BizJet => "G650",
             Lic::Airliner => "B747",
             Lic::Display => "DISP",
+            Lic::Heli => "HELI",
             Lic::Night => "NGT",
             Lic::Multi => "ME",
             Lic::Aero => "AERO",
@@ -89,6 +92,7 @@ impl Lic {
             Lic::BizJet => "The Gulfstream G650: executive charters, long range cargo and medical flights.",
             Lic::Airliner => "The Boeing 747: airline passengers and freight.",
             Lic::Display => "Fighters at air shows.",
+            Lic::Heli => "The H145: ferries, tours, photo flights and hospital transfers.",
             Lic::Night => "Flying after dark. Needed for the commercial licence.",
             Lic::Multi => "More than one engine. Needed for jets and airliners.",
             Lic::Aero => "Loops and rolls. Needed for the air display team.",
@@ -108,6 +112,7 @@ impl Lic {
             Lic::Night => &[Holds(Lic::Ppl), Hours(3.0), Lesson("c_night"), Fee(1_500.0)],
             Lic::Multi => &[Holds(Lic::Ppl), Hours(10.0), Level(4), Fee(12_000.0)],
             Lic::Aero => &[Holds(Lic::Cpl), Level(8), Lesson("c_aero"), Fee(6_000.0)],
+            Lic::Heli => &[Level(3), Exam("e_heli"), Fee(20_000.0)],
         }
     }
 
@@ -123,17 +128,21 @@ pub enum Class {
     BizJet,
     Airliner,
     Fighter,
+    Heli,
     None,
 }
 
-pub const CLASSES: [Class; 4] = [Class::Light, Class::BizJet, Class::Airliner, Class::Fighter];
+pub const CLASSES: [Class; 5] = [Class::Light, Class::Heli, Class::BizJet, Class::Airliner, Class::Fighter];
 
 pub fn class_of(spec: &aircraft::Spec) -> Class {
     let key = spec.keys.first().copied().unwrap_or("");
     let body = spec.origin.map(|o| o.body).unwrap_or(key);
-    // (rockets, the blackbird and any rotorcraft or floatplane stay out of it)
-    if spec.rocket().is_some() || spec.floats || spec.rotor.is_some() {
+    // (rockets, the blackbird and any floatplane stay out of it)
+    if spec.rocket().is_some() || spec.floats {
         return Class::None;
+    }
+    if spec.rotor.is_some() {
+        return Class::Heli;
     }
     match key {
         "c172" | "dr400" | "bonanza" | "pa28" => return Class::Light,
@@ -163,6 +172,7 @@ impl Class {
             Class::BizJet => "Business jet",
             Class::Airliner => "Airliner",
             Class::Fighter => "Fighter",
+            Class::Heli => "Helicopter",
             Class::None => "Not in the career",
         }
     }
@@ -173,6 +183,7 @@ impl Class {
             Class::BizJet => Some(Lic::BizJet),
             Class::Airliner => Some(Lic::Airliner),
             Class::Fighter => Some(Lic::Display),
+            Class::Heli => Some(Lic::Heli),
             Class::None => None,
         }
     }
@@ -184,6 +195,8 @@ impl Class {
             Class::BizJet => 3_200.0,
             Class::Airliner => 16_000.0,
             Class::Fighter => 9_000.0,
+            // (a light twin helicopter, wet: an estimate)
+            Class::Heli => 3_000.0,
             Class::None => 0.0,
         }
     }
@@ -195,6 +208,7 @@ impl Class {
     pub fn cruise_kt(self) -> f64 {
         match self {
             Class::Light => 110.0,
+            Class::Heli => 125.0,
             Class::Fighter => 420.0,
             _ => 460.0,
         }
@@ -207,6 +221,8 @@ impl Class {
             Class::BizJet => (250.0, 2_600.0, 5_000.0, true),
             Class::Airliner => (500.0, 4_500.0, 8_500.0, true),
             Class::Fighter => (40.0, 400.0, 7_000.0, true),
+            // (no runway needed: any airfield, or a helipad)
+            Class::Heli => (10.0, 200.0, 0.0, false),
             Class::None => (0.0, 0.0, 0.0, true),
         }
     }
@@ -218,6 +234,7 @@ impl Class {
             Class::BizJet => (24.0, 4_000.0),
             Class::Airliner => (95.0, 25_000.0),
             Class::Fighter => (60.0, 12_000.0),
+            Class::Heli => (40.0, 2_500.0),
             Class::None => (0.0, 0.0),
         }
     }
@@ -241,6 +258,8 @@ pub fn price_of(spec: &aircraft::Spec) -> Option<f64> {
             Class::Light => 120_000.0,
             Class::BizJet => 9_000_000.0,
             Class::Airliner => 30_000_000.0,
+            // (a new light twin helicopter: a round figure, not a quotation)
+            Class::Heli => 10_000_000.0,
             _ => return None,
         },
     })
@@ -313,13 +332,13 @@ impl Kind {
 
     pub fn classes(self) -> &'static [Class] {
         match self {
-            Kind::Ferry => &[Class::Light, Class::BizJet],
-            Kind::Tour => &[Class::Light],
-            Kind::Photo => &[Class::Light],
+            Kind::Ferry => &[Class::Light, Class::Heli, Class::BizJet],
+            Kind::Tour => &[Class::Light, Class::Heli],
+            Kind::Photo => &[Class::Light, Class::Heli],
             Kind::Skydive => &[Class::Light],
             Kind::Passengers => &[Class::Light],
             Kind::Cargo => &[Class::Light, Class::BizJet, Class::Airliner],
-            Kind::Medical => &[Class::Light, Class::BizJet],
+            Kind::Medical => &[Class::Light, Class::Heli, Class::BizJet],
             Kind::Charter => &[Class::BizJet],
             Kind::Airline => &[Class::Airliner],
             Kind::Display => &[Class::Fighter],
@@ -530,7 +549,8 @@ fn path() -> Option<PathBuf> {
 /// taken out of a saved career so the rest of it still loads.
 fn prune(mut v: serde_json::Value) -> serde_json::Value {
     use serde_json::Value;
-    const LIC_GONE: [&str; 4] = ["Heli", "Glider", "Recon", "Sst"];
+    // (the helicopter licence is back, for the H145: an R44 owned is still gone)
+    const LIC_GONE: [&str; 3] = ["Glider", "Recon", "Sst"];
     const KIND_GONE: [&str; 3] = ["Rescue", "Soaring", "Recon"];
     const TYPE_GONE: [&str; 4] = ["r44", "ask21", "c172f", "concorde"];
     let kind_ok = |j: &Value| !j.get("kind").and_then(Value::as_str).is_some_and(|k| KIND_GONE.contains(&k));
@@ -797,7 +817,7 @@ impl Career {
                         return false;
                     }
                     let (len, pv) = longest_ft(a);
-                    len >= rwy_ft && (pv || !paved) && (c == Class::Light || a.kind >= 1)
+                    len >= rwy_ft && (pv || !paved) && (matches!(c, Class::Light | Class::Heli) || a.kind >= 1)
                 })
                 .map(|(i, a)| (i as u32, nm_between((base.lat, base.lon), (a.lat, a.lon))))
                 .filter(|(_, d)| *d >= lo_t && *d <= hi_t)
@@ -915,6 +935,7 @@ pub fn class_parse(s: &str) -> Class {
         "BizJet" => Class::BizJet,
         "Airliner" => Class::Airliner,
         "Fighter" => Class::Fighter,
+        "Heli" => Class::Heli,
         _ => Class::Light,
     }
 }
@@ -1017,6 +1038,7 @@ impl Game {
         let _ = self.plan.add_route(&route, Some((a.lat, a.lon)));
         self.plan.cruise_ft = match c {
             Class::Light => 4_500.0,
+            Class::Heli => 1_500.0,
             Class::Fighter => 15_000.0,
             _ => 35_000.0_f64,
         }
@@ -1336,7 +1358,8 @@ mod tests {
         v["rep_by"] = serde_json::json!({ "Ferry": 10.0, "Rescue": 40.0 });
         v["owned"] = serde_json::json!(["c172", "r44"]);
         let c: Career = serde_json::from_value(prune(v)).unwrap();
-        assert_eq!(c.lics, vec![Lic::Ppl]);
+        // (the helicopter licence carries over to the H145; the R44 itself is gone)
+        assert_eq!(c.lics, vec![Lic::Ppl, Lic::Heli]);
         assert_eq!(c.owned, vec!["c172".to_string()]);
         assert_eq!(c.rep_by.len(), 1);
     }

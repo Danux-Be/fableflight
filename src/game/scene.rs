@@ -16,12 +16,13 @@ impl Game {
         let (lit, pw) = if p.sys.powered() { (1000.0, 1.0) } else { (0.0, 0.0) };
         // (The Archer's NAV LIGHT and STROB LIGHT rockers switch its own:
         // `Plane::switches`; and its landing lights have a switch too.)
-        let archer = p.spec.id == 17;
+        // (The H145's POS and ACOL switches likewise: the same bits.)
+        let archer = matches!(p.spec.id, 17 | 18);
         let lit = if archer && p.switches & 2 == 0 { 0.0 } else { lit };
         let strobe = if archer && p.switches & 4 == 0 { 0.0 } else { strobe };
         g[0][1] += self.radios.alt_error_ft(self.wx.qnh) as f32;
-        if matches!(p.spec.id, 9 | 12 | 13 | 15) && p.sys.powered() {
-            // The G650's (and the A350's, the A320's and the A380's) attitude and heading come from its inertial reference
+        if matches!(p.spec.id, 9 | 12 | 13 | 15 | 18) && p.sys.powered() {
+            // The G650's (and the A350's, the A320's, the A380's and the H145's AHRS) attitude and heading come from its inertial reference
             // units, not the vacuum gyro and DG the gauges model: the aircraft's
             // own, as soon as the bus is powered (the IRS alignment is not simulated).
             let (e, n, u) = geo::enu(p.pos);
@@ -94,7 +95,7 @@ impl Game {
             g[2],
             g[3],
             [g[4][0], local as f32, p.gear as f32, p.flap_deg() as f32],
-            [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 10 | 17) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
+            [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 10 | 17 | 18) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
         ]
     }
 
@@ -119,7 +120,7 @@ impl Game {
         // The panel in front of the pilot, whose displays light them: more of
         // it screens in the jets' glass cockpits than in the dials of the light aircraft.
         let (ahead, below) = if big { (0.85, 0.32) } else { (0.66, 0.24) };
-        let screens = if self.spec.is_jet() { 1.0 } else { 0.45 };
+        let screens = if self.spec.is_jet() || self.spec.rotor.is_some() { 1.0 } else { 0.45 };
         ([p.panel_lights as u8 as f32 * pw, p.dome_light as u8 as f32 * pw, 1.0, self.gfx_eff.ao as u8 as f32], [at.x, at.y, at.z, reach], [eye.x, eye.y - below, eye.z - ahead, screens * pw])
     }
 
@@ -328,6 +329,10 @@ impl Game {
         if p.spec.id == 15 {
             // (The A380's VLS and flap lever / slats, in slots only the piston gauges read.)
             aircraft::a380::deck::globals(p, &mut data);
+        }
+        if p.spec.id == 18 {
+            // The H145's Helionix displays (deck145.wgsl): rows 12-21.
+            aircraft::h145::cockpit::globals(p, agl, &mut data);
         }
         if p.spec.id == 17 {
             // The Archer's fuel pressure gauge (psi): the engine-driven pump

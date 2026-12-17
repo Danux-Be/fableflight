@@ -28,6 +28,7 @@ https://github.com/user-attachments/assets/4f8833da-13c0-4d20-a50b-c0acf2d88df1
 * **A detailed world.** Power lines, wind turbines, chimneys and ships placed from OpenStreetMap.
 * **Hands on cockpits.** Click, hold or scroll any switch, lever or knob.
 * **Real systems.** Engine start, flaps, gear, reversers, afterburners and a full autopilot.
+* **Helicopters.** The Airbus H145, with a blade element rotor, FADEC turbines, an AFCS, the Helionix cockpit, rotor damage and its own sound ([docs](docs/helicopters.md)).
 * **More aircraft.** Download extra planes from FGAddon in the hangar.
 * **Multiplayer.** On by default, with relays you can host yourself.
 * **AI copilot.** Connect an AI assistant through the optional `fableflight-mcp` bridge.
