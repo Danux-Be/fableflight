@@ -357,7 +357,7 @@ impl Game {
         }
         // the accident globe: --menu-screen accidents, --accidents FILTERS, --case NTSB_NO with --menu (its card; with --briefing, its briefing)
         if g.menu.screen == menu::Screen::Accidents || args.accidents.is_some() || (args.case.is_some() && g.mode == Mode::Menu) {
-            g.open_accidents(menu::Screen::Activities);
+            g.open_accidents(menu::Screen::Career);
             if let Some(spec) = &args.accidents {
                 g.cases.apply_spec(spec);
             }
@@ -395,6 +395,7 @@ impl Game {
                 "fleet" => career::Tab::Fleet,
                 "company" => career::Tab::Company,
                 "finances" => career::Tab::Finances,
+                "accidents" | "ntsb" => career::Tab::Accidents,
                 _ => career::Tab::Home,
             };
             g.pilot_tab = match t {
@@ -406,7 +407,6 @@ impl Game {
                 "challenges" => 1,
                 "missions" => 2,
                 "approaches" | "approach" | "trainer" => 3,
-                "accidents" | "ntsb" => activities::ACCIDENTS_TAB,
                 _ => 0,
             };
         }

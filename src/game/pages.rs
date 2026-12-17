@@ -546,9 +546,6 @@ impl Game {
             if self.recon_live() && menu::big_button(ui, t!("recon.pause_end"), Hint::of("F9", ""), false, false).clicked() {
                 *act = Some(PauseAct::EndCase);
             }
-            if menu::big_button(ui, t!("cases.pause"), Hint::Text(t!("cases.pause_hint")), false, false).clicked() {
-                *act = Some(PauseAct::Accidents);
-            }
             ui.add_space(14.0);
             // Quit, quieter: a plain line rather than a big button.
             let q = ui.add(egui::Button::new(RichText::new(t!("game.quit_to_desktop")).font(menu::label()).color(DIM)).frame(false));

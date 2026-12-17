@@ -210,8 +210,6 @@ enum PauseAct {
     /// start at an airport: which, on final approach (else on the runway)
     Airport(u32, bool),
     Globe,
-    /// back to the globe, showing the real accidents (cases.rs)
-    Accidents,
     /// end the accident reconstruction being flown, for its debrief (recon.rs)
     EndCase,
     /// an NTSB record's card on the accident globe

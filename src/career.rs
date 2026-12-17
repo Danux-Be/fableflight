@@ -451,6 +451,8 @@ pub enum Tab {
     Fleet,
     Company,
     Finances,
+    /// the real accidents: the way onto the accident globe (cases.rs).
+    Accidents,
 }
 
 /// the screen's own state, not saved.

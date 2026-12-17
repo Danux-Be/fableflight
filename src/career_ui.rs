@@ -30,9 +30,11 @@ enum Act {
     Assign(usize, Option<String>),
     CloseDebrief,
     NewCareer,
+    /// onto the accident globe.
+    Accidents,
 }
 
-const TABS: [Tab; 6] = [Tab::Home, Tab::Jobs, Tab::Training, Tab::Fleet, Tab::Company, Tab::Finances];
+const TABS: [Tab; 7] = [Tab::Home, Tab::Jobs, Tab::Training, Tab::Fleet, Tab::Company, Tab::Finances, Tab::Accidents];
 
 fn tab_name(t: Tab) -> &'static str {
     match t {
@@ -42,6 +44,7 @@ fn tab_name(t: Tab) -> &'static str {
         Tab::Fleet => tr_en("Fleet"),
         Tab::Company => tr_en("Company"),
         Tab::Finances => tr_en("Finances"),
+        Tab::Accidents => crate::t!("cases.tab"),
     }
 }
 
@@ -207,6 +210,7 @@ impl Game {
                 Tab::Fleet => self.career_fleet(ui, w, h),
                 Tab::Company => self.career_company(ui, w, h),
                 Tab::Finances => self.career_finances(ui, w, h),
+                Tab::Accidents => self.accidents_tab(ui, w).then_some(Act::Accidents),
             }).inner;
             if a.is_some() {
                 act = a;
@@ -236,6 +240,7 @@ impl Game {
                 self.pad_home = true;
             }
             Act::Tab(t) => c.view.tab = t,
+            Act::Accidents => self.open_accidents(crate::menu::Screen::Career),
             Act::Select(id) => c.view.sel = Some(id),
             Act::Brief(j) => {
                 c.view.brief_plane = None;
