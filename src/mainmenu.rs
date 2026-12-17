@@ -3,6 +3,7 @@
 //! space alone (the menu camera looks away from the planet, see `frame`).
 use crate::menu::{self, Screen, ACCENT, DIM, FAINT, TEXT};
 use crate::padui;
+use crate::widgets::tapped;
 use crate::{aircraft, hangar_ui, settings_ui, t, tr_en, Game};
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Stroke};
 
@@ -87,25 +88,25 @@ impl Game {
             let base = fly.top() - 26.0 * k.max(0.7);
             let chip = Rect::from_min_max(pos2(right - 290.0, base - 58.0), pos2(right, base + 4.0));
             wordmark(&pw, pos2(x0, base), chip.left() - 20.0, k);
-            let r = ui.interact(chip, ui.scope_id().with("tile_pilot"), Sense::click());
+            let r = ui.interact(chip, ui.scope_id().with("tile_pilot"), Sense::click_and_drag());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr_en("Pilot")));
             let lvl = crate::pilot::level(self.profile.xp);
             let name = if self.profile.name.trim().is_empty() { tr_en("Pilot").to_string() } else { self.profile.name.clone() };
             pilot_chip(&pw, chip, &r, &name, lvl);
-            if r.clicked() {
+            if tapped(&r) {
                 press = Some(Tile::Logbook);
             }
 
             // Tab and the d-pad go left to right: Aircraft, FLY, Settings.
-            let r = ui.interact(air, ui.scope_id().with("tile_air"), Sense::click());
+            let r = ui.interact(air, ui.scope_id().with("tile_air"), Sense::click_and_drag());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("menu.aircraft")));
             let mut pa = p.clone();
             pa.set_opacity(rise(1));
             aircraft_tile(&pa, air, &r, k, &still);
-            if r.clicked() {
+            if tapped(&r) {
                 press = Some(Tile::Aircraft);
             }
-            let r = ui.interact(fly, ui.scope_id().with("tile_fly"), Sense::click());
+            let r = ui.interact(fly, ui.scope_id().with("tile_fly"), Sense::click_and_drag());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("menu.fly")));
             // (while fly asks, its first card is the one picked out.)
             if !picking {
@@ -114,28 +115,28 @@ impl Game {
             let mut pf = p.clone();
             pf.set_opacity(rise(0));
             fly_tile(&pf, fly, &r, k, &globe);
-            if r.clicked() {
+            if tapped(&r) {
                 press = Some(Tile::Fly);
             }
-            let r = ui.interact(set, ui.scope_id().with("tile_set"), Sense::click());
+            let r = ui.interact(set, ui.scope_id().with("tile_set"), Sense::click_and_drag());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("menu.settings")));
             let mut ps = p.clone();
             ps.set_opacity(rise(2));
             settings_tile(&ps, set, &r, k);
-            if r.clicked() {
+            if tapped(&r) {
                 press = Some(Tile::Settings);
             }
-            let r = ui.interact(mpb, ui.scope_id().with("tile_mp"), Sense::click());
+            let r = ui.interact(mpb, ui.scope_id().with("tile_mp"), Sense::click_and_drag());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("menu.multiplayer")));
             let mut pm = p.clone();
             pm.set_opacity(rise(3));
             let (col, status) = self.mp_short();
             mp_bar(&pm, mpb, &r, &status, col);
-            if r.clicked() {
+            if tapped(&r) {
                 press = Some(Tile::Multiplayer);
             }
 
-            let r = ui.interact(lbb, ui.scope_id().with("tile_acts"), Sense::click());
+            let r = ui.interact(lbb, ui.scope_id().with("tile_acts"), Sense::click_and_drag());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr_en("Activities")));
             let mut pl = p.clone();
             pl.set_opacity(rise(3));
@@ -144,7 +145,7 @@ impl Game {
             let all = acts().count() + crate::challenge::ALL.len();
             let flown = acts().filter(|m| self.profile.best.contains_key(m.id)).count() + crate::challenge::ALL.iter().filter(|c| self.challenge_records.top(c.id).is_some()).count();
             activities_bar(&pl, lbb, &r, &format!("{flown} / {all} {}", tr_en("flown")));
-            if r.clicked() {
+            if tapped(&r) {
                 press = Some(Tile::Activities);
             }
 
@@ -160,19 +161,19 @@ impl Game {
                 let over = egui::Ui::new(ctx.clone(), egui::Id::unique("fly_pick_ui"), egui::UiBuilder::new().layer_id(fg.layer_id()).max_rect(screen));
                 // (the cards go over it, so they take their own clicks)
                 let back = over.interact(screen, egui::Id::unique("pick_back"), Sense::click());
-                let r = over.interact(left, egui::Id::unique("pick_free"), Sense::click());
+                let r = over.interact(left, egui::Id::unique("pick_free"), Sense::click_and_drag());
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr_en("Free flight")));
                 self.pad_home_focus(&r);
                 let mut pf = fg.clone();
                 pf.set_opacity(a);
                 photo_card(&pf, left, &r, k, &free_pic, tr_en("Free flight"), "");
-                if r.clicked() {
+                if tapped(&r) {
                     press = Some(Tile::Free);
                 }
-                let r = over.interact(right, egui::Id::unique("pick_career"), Sense::click());
+                let r = over.interact(right, egui::Id::unique("pick_career"), Sense::click_and_drag());
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr_en("Career")));
                 photo_card(&pf, right, &r, k, &career_pic, tr_en("Career"), "");
-                if r.clicked() {
+                if tapped(&r) {
                     press = Some(Tile::Career);
                 }
                 // a click beside the cards, or Esc, goes back.
@@ -193,7 +194,7 @@ impl Game {
             // The foot: Quit at the left, the gamepad's buttons (or a word on the keys) in the middle.
             let foot_y = screen.bottom() - 34.0;
             let q = Rect::from_min_size(pos2(screen.left() + 24.0, foot_y - 17.0), vec2(104.0, 34.0));
-            let qr = ui.interact(q, ui.scope_id().with("quit"), Sense::click());
+            let qr = ui.interact(q, ui.scope_id().with("quit"), Sense::click_and_drag());
             qr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("menu.quit")));
             let lit = menu::ease(ctx, qr.id, qr.hovered() || qr.has_focus());
             if lit > 0.0 {
@@ -202,13 +203,13 @@ impl Game {
             let qc = menu::mix(DIM, Color32::WHITE, lit);
             power_icon(&p, pos2(q.left() + 18.0, q.center().y), 14.0, qc);
             p.text(pos2(q.left() + 34.0, q.center().y), Align2::LEFT_CENTER, t!("menu.quit"), menu::medium(15.0), qc);
-            if qr.clicked() {
+            if tapped(&qr) {
                 quit = true;
             }
 
             // OpenXR headset mode (the launcher enables the runtime at startup).
             let vr_rect = Rect::from_min_size(pos2(q.right() + 16.0, foot_y - 17.0), vec2(170.0, 34.0));
-            let vrr = ui.interact(vr_rect, ui.scope_id().with("vr_toggle"), Sense::click());
+            let vrr = ui.interact(vr_rect, ui.scope_id().with("vr_toggle"), Sense::click_and_drag());
             let vr_label = if self.vr.enabled { "VR headset [ON]" } else { "VR headset [OFF]" };
             vrr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, vr_label));
             let vr_lit = menu::ease(ctx, vrr.id, vrr.hovered() || vrr.has_focus());
@@ -222,7 +223,7 @@ impl Game {
             p.rect_filled(vr_rect, menu::R_WIDGET, vr_bg);
             let vr_col = if self.vr.enabled { ACCENT } else { menu::mix(DIM, Color32::WHITE, vr_lit) };
             p.text(pos2(vr_rect.center().x, vr_rect.center().y), Align2::CENTER_CENTER, vr_label, menu::medium(13.5), vr_col);
-            if vrr.clicked() {
+            if tapped(&vrr) {
                 self.vr.enabled = !self.vr.enabled;
                 if self.vr.enabled {
                     self.cam_mode = 1;
