@@ -1867,7 +1867,8 @@ impl Synth {
             Event::Clatter(s) => {
                 // Bits coming down: a handful of clacks spread over a second or two.
                 let n = (3.0 + 4.0 * s.clamp(0.2, 2.0)) as usize;
-                let s = s.clamp(0.2, 2.0) * 2.5;
+                // (over a rotor that is still turning, loud: it has to carry over it)
+                let s = s.clamp(0.2, 2.0) * 4.0;
                 for _ in 0..n {
                     let r = &mut self.rng;
                     let f = [r.range(900.0, 2200.0), r.range(2500.0, 4800.0)];
@@ -1951,6 +1952,8 @@ impl Synth {
         (p.rocket, p.air) = (t.rocket, t.air);
         p.health = if t.health <= 0.0 { 0.0 } else { p.health };
         p.warn = t.warn;
+        // (the rotor smooths its own state from `self.t.heli`; this only says whether there is one)
+        p.heli = t.heli;
         if p.live < 0.01 {
             p.warn = Warn::default();
         }
@@ -2530,6 +2533,44 @@ mod tests {
         }
     }
 
+    /// A helicopter is loud, and loud where speakers play: close by, outside
+    /// and in its cabin, about as loud as a light single at take-off power,
+    /// and not mostly the blade passing's ~30 Hz, which small speakers and
+    /// headphones barely give out.
+    /// The game hands the synth its parameters through `Shared` only: the
+    /// rotor must be heard from a synth that starts silent, as the game's does
+    /// (`render` seeds `Synth::p` directly, which hid a rotor never switched on).
+    #[test]
+    fn a_helicopter_is_heard_from_a_cold_synth() {
+        let shared = Arc::new(Shared::default());
+        *shared.params.lock() = h145(0.0);
+        let mut s = Synth::new(shared);
+        for _ in 0..RATE * 2 {
+            s.next();
+        }
+        let x: Vec<[f32; 2]> = (0..RATE).map(|_| [s.next().unwrap(), s.next().unwrap()]).collect();
+        let r = rms(&x);
+        assert!(r > 0.5 * rms(&render(h145(0.0), &[], 1.0)), "the rotor is silent ({r:.4})");
+    }
+
+    #[test]
+    fn a_helicopter_is_loud_and_audible() {
+        let low_share = |x: &[[f32; 2]]| {
+            let mut lp = [Bq::new(Bq::lp, 60.0, 0.7); 2];
+            let lo: Vec<[f32; 2]> = x.iter().map(|s| { let y = lp[0].run(s[0]); let y = lp[1].run(y); [y, y] }).collect();
+            (rms(&lo) / rms(x)).powi(2)
+        };
+        let c172 = rms(&render(Params { rpm: 2400.0, power: 1.0, throttle: 1.0, airspeed: 25.0, rolling: 25.0, gear: 1.0, ..flying() }, &[], 3.0));
+        let chase = |cabin: f32, tip: f32, v: f32| Params { heli: Heli { tip_mach: tip, elev: 0.3, front: -0.92, ..h145(cabin).heli }, airspeed: v, dist: 20.0, ..h145(cabin) };
+        for (name, p) in [("hover, chase camera", chase(0.0, 0.65, 0.0)), ("cruise, chase camera", chase(0.0, 0.82, 65.0)), ("hover, cabin", h145(1.0)), ("cruise, cabin", chase(1.0, 0.82, 65.0))] {
+            let x = render(p, &[], 3.0);
+            let (r, low) = (rms(&x), low_share(&x));
+            println!("{name}: {:+.1} dB re a light single's take-off roll, {:.0} % of it under 60 Hz", db(r, c172), low * 100.0);
+            assert!(db(r, c172) > -3.0, "{name}: too quiet ({:.1} dB)", db(r, c172));
+            assert!(low < 0.45, "{name}: mostly sub-bass ({low:.2})");
+        }
+    }
+
     #[test]
     fn a_helicopter_thumps_at_its_blade_passing_frequency() {
         let rc = &crate::aircraft::h145::flight::ROTOR;
@@ -2742,7 +2783,10 @@ mod tests {
             ("helicopter fast, advancing tip shocks", Params { heli: Heli { tip_mach: 0.9, front: 0.9, elev: 0.0, ..h145(0.0).heli }, airspeed: 75.0, ..h145(0.0) }, vec![], 4.0),
             ("helicopter cruising, outside", Params { heli: Heli { tip_mach: 0.82, ..h145(0.0).heli }, airspeed: 65.0, ..h145(0.0) }, vec![], 5.0),
             ("helicopter cruising, cabin", Params { heli: Heli { tip_mach: 0.82, ..h145(1.0).heli }, airspeed: 65.0, ..h145(1.0) }, vec![], 5.0),
-            ("helicopter flying past at 60 m/s", Params { heli: Heli { closing: 60.0, ..h145(0.0).heli }, ..h145(0.0) }, vec![], 3.0),
+            // (the chase camera: behind the tail and over the disc, some 20 m off)
+            ("helicopter hover, chase camera", Params { heli: Heli { elev: 0.35, front: -0.9, ..h145(0.0).heli }, dist: 20.0, ..h145(0.0) }, vec![], 5.0),
+            ("helicopter cruising, chase camera", Params { heli: Heli { tip_mach: 0.82, elev: 0.3, front: -0.93, ..h145(0.0).heli }, airspeed: 65.0, dist: 22.0, ..h145(0.0) }, vec![], 5.0),
+            ("helicopter flying past at 60 m/s",Params { heli: Heli { closing: 60.0, ..h145(0.0).heli }, ..h145(0.0) }, vec![], 3.0),
             ("helicopter starting, engine 1", Params { heli: Heli { ng: [0.17, 0.0], lit: [false; 2], starter: [true, false], rev: 0.0, fan_rev: 0.0, thrust: 0.0, eng_power: [0.0; 2], torque: 0.0, ..h145(0.0).heli }, ..h145(0.0) }, vec![], 3.0),
             ("helicopter rotor strike", Params { heli: Heli { unbalance: 1.0, grind: 0.7, ..h145(0.0).heli }, ..h145(0.0) }, vec![Event::BladeStrike(1.6), Event::Shatter(1.4), Event::Clatter(1.2), Event::Tear(1.0)], 4.0),
             ("helicopter low rotor horn, cabin", Params { warn: Warn { nr_low: true, ..Default::default() }, ..h145(1.0) }, vec![Event::Chime(true)], 3.0),

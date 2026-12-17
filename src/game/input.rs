@@ -1124,6 +1124,20 @@ impl Game {
                 self.status = if *m { t!("game.battery_master_on") } else { t!("game.battery_master_off") }.into();
                 self.status_until = self.real + 3.0;
             }
+            // A helicopter has no magnetos: its engines are started and shut
+            // down with their engine main switches. I: both OFF, or both to IDLE.
+            KeyCode::KeyI if self.spec.rotor.is_some() => {
+                let any_on = self.plane.heli().is_some_and(|h| h.engines.iter().any(|e| e.switch != plane::heli::engine::Switch::Off));
+                if any_on {
+                    self.plane.stop_engine();
+                } else {
+                    self.plane.heli_switch(None, true);
+                }
+                if let Some(h) = self.plane.heli() {
+                    self.status = format!("{} {}", t!("game.engine_main_switches"), h.engines.iter().map(|e| e.switch.label()).collect::<Vec<_>>().join(" / "));
+                    self.status_until = self.real + 3.0;
+                }
+            }
             KeyCode::KeyI => {
                 self.plane.pair_off[0] = [false; 2];
                 self.plane.ignition = !self.plane.ignition;
@@ -1156,7 +1170,13 @@ impl Game {
             KeyCode::NumpadMultiply if self.spec.rotor.is_some() => {
                 if let Some(on) = self.plane.toggle_rotor_brake() {
                     self.status = format!("{} {}", t!("action.rotor_brake"), if on { tr_en("on") } else { tr_en("off") });
-                    self.status_until = self.real + 3.0;
+                    // (it only stops a rotor the engines have let go of: running, they drive straight through it)
+                    if on && self.plane.heli().is_some_and(|h| h.engines.iter().any(|e| e.lit())) {
+                        self.status = format!("{}: {}", self.status, t!("game.rotor_brake_engines_running"));
+                        self.status_until = self.real + 6.0;
+                    } else {
+                        self.status_until = self.real + 3.0;
+                    }
                 }
             }
             KeyCode::NumpadDivide if self.spec.rotor.is_some() => {

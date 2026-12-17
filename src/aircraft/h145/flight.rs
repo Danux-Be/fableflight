@@ -28,6 +28,8 @@
 //! consistency with the published performance (the fly-check compares them).
 
 use crate::aircraft::rotorcraft::*;
+use super::exterior as ext;
+use super::{CG_D, CG_H};
 use glam::DVec3;
 
 const DEG: f64 = std::f64::consts::PI / 180.0;
@@ -203,8 +205,20 @@ pub static ROTOR: Rotorcraft = Rotorcraft {
     },
     // est.: the rotor brake's torque.
     rotor_brake: Some(3_500.0),
-    skids: true,
-    skid_mu: [0.30, 0.60],
+    skids: Some(Skids {
+        mu: [0.30, 0.60],
+        // (exterior.rs: the toe turns up from 1.62 m aft of the nose, the
+        // cross tubes leave the cabin 0.55 m out and stand at 2.08 and
+        // 3.97 m)
+        toe: [(ext::SKID_D[0] - CG_D) as f64, ext::TOE_R as f64, ext::TOE_SWEEP as f64],
+        root: [ext::ROOT_X as f64, (ext::ROOT_H - CG_H) as f64],
+        cross_z: [(ext::CROSS_D[0] - CG_D) as f64, (ext::CROSS_D[1] - CG_D) as f64],
+        // est.: down at 6 m/s (well past the collapse, sink[2]; as hard as
+        // the cabin's floor takes, hull_sink) the cross tubes break at the
+        // saddles; sideways, a skid that digs in at 6 m/s with weight on it
+        // is wrenched off its tubes.
+        tear: [6.0, 6.0],
+    }),
     structure: Structure {
         // composite blades and a composite Fenestron ([T]: glass and carbon fibre).
         composite: true,

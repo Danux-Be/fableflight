@@ -389,3 +389,28 @@ fn handling_probe() {
         }
     }
 }
+
+/// Parked with the rotor stopped, in a breeze: nothing shakes. (A stopped
+/// rotor's blades meet the wind at any angle, "stalled", and its advance
+/// ratio has no meaning: neither is a buffet while they do not turn.)
+#[test]
+fn a_parked_helicopter_does_not_shake_in_the_wind() {
+    let w = flat_world();
+    for (wind, sig) in [(3.0, 0.5), (8.0, 1.5), (15.0, 3.0)] {
+        let mut p = Plane::spawn_ground(&h145::SPEC, 0.6, -2.1, 0.0, 0.0, 0.0);
+        p.hold = false;
+        p.cold_and_dark();
+        let up = p.pos.normalize();
+        p.wind = DVec3::Y.cross(up).normalize() * wind;
+        p.air = crate::plane::Air { sigma_w: sig, sigma_h: sig, len_w: 300.0, len_h: 300.0, draft: 0.0, ..Default::default() };
+        let c = Controls { throttle_set: Some(0.0), ..Default::default() };
+        let (mut most, mut rbs) = (0.0f32, false);
+        run(&mut p, &w, 30.0, &c, |p| {
+            most = most.max(p.dmg.vibe);
+            rbs |= p.heli().unwrap().warn.rbs;
+        });
+        assert!(!rbs, "wind {wind} m/s: a retreating blade stall warning with the rotor stopped");
+        eprintln!("parked, wind {wind} m/s, gusts {sig}: the most vibration {most:.3}");
+        assert!(most < 0.05, "wind {wind} m/s: shaking {most:.3} with the rotor stopped");
+    }
+}

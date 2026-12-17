@@ -25,6 +25,10 @@ use std::f32::consts::TAU;
 const STEEL: Mat = mt(mat::STEEL, 0.55, 0.55, 0.57);
 const DARK: Mat = mt(mat::BLACK, 0.012, 0.012, 0.013);
 const GRIP: Mat = mt(mat::SATIN, 0.022, 0.022, 0.024);
+/// The skids' wear shoes: bare steel, scraped bright.
+const WEAR: Mat = mt(mat::STEEL, 0.42, 0.42, 0.43);
+/// Bare machined aluminium (fittings).
+const ALU_FIT: Mat = mt(mat::STEEL, 0.62, 0.63, 0.65);
 const ANTENNA: Mat = mt(mat::SATIN, 0.72, 0.72, 0.70);
 const COWL: Mat = WHITE.pat(pat::COWL);
 const TAIL: Mat = WHITE.pat(pat::TAIL);
@@ -395,40 +399,79 @@ pub fn clamshell(m: &mut Mesh) {
     }
 }
 
-/// The skids' clamps and bolts: the saddles at the cross tubes, the steps'
-/// brackets, the wear shoes' screws, the cross tubes' mounts under the cabin.
-pub fn skids(m: &mut Mesh) {
+/// One skid's clamps, bolts and fittings (`sx` -1 left, +1 right): the
+/// saddles' bands at the cross tubes, the step's clamps and tread screws,
+/// the wear shoes under the tube and their screws, the ground handling
+/// wheel's fitting, and the plugs at both ends.
+pub fn skid(m: &mut Mesh, sx: f32) {
     let (x0, r) = (ext::SKID_X, ext::SKID_R);
+    for d in ext::CROSS_D {
+        for dz in [-0.085f32, 0.085] {
+            // a band round the skid tube and the saddle on it (riding high:
+            // under the tube it is a thin strap, flush with the wear shoe),
+            // its bolts on the outside and on top
+            let c = r + 0.017;
+            m.lathe(&GRIP, at(sx * x0, d + dz, c), Vec3::Z, &[[0.0535, -0.014], [0.057, -0.012], [0.057, 0.012], [0.0535, 0.014]], 18, false);
+            m.bolt(&STEEL, at(sx * (x0 + 0.057), d + dz, c), Vec3::X * sx, 0.0075);
+            m.bolt(&STEEL, at(sx * x0, d + dz, c + 0.057), Vec3::Y, 0.0075);
+        }
+        // the step's clamp on the cross tube
+        for dz in [-0.048f32, 0.048] {
+            m.bolt(&STEEL, at(sx * (x0 - 0.17), d + dz, 0.513), Vec3::Y, 0.0070);
+        }
+    }
+    // The wear shoes: replaceable steel strips under the tube, worn bright
+    // where they scrape (est. from photographs: three a side, clear of the
+    // saddles), each screwed through the tube's sides.
+    for (d0, d1) in [(1.66f32, 2.00), (2.16, 3.89), (4.05, 4.36)] {
+        let c = 0.5 * (d0 + d1);
+        m.rbox(&WEAR, at(sx * x0, c, 0.007), Vec3::new(0.026, 0.007, 0.5 * (d1 - d0)), 0.004, Quat::IDENTITY);
+        let n = ((d1 - d0) / 0.16).round().max(1.0) as usize;
+        for k in 0..=n {
+            let d = d0 + 0.03 + (d1 - d0 - 0.06) * k as f32 / n as f32;
+            for side in [-1.0f32, 1.0] {
+                m.bolt(&STEEL, at(sx * x0 + side * r * 0.98, d, r * 0.55), Vec3::X * side, 0.0050);
+            }
+        }
+    }
+    // the tread's screws
+    for k in 0..9 {
+        let d = 1.86 + k as f32 * 0.291;
+        for dx in [-0.055f32, 0.055] {
+            m.screw(&SCREW_STEEL, at(sx * (x0 - 0.17) + dx, d, 0.5125), Vec3::Y, 0.0045, k as f32 + dx);
+        }
+    }
+    // The ground handling wheel's fitting, outboard just ahead of the aft
+    // cross tube (est.): a clamped block with the socket the wheel's
+    // axle goes into, and its locking pin's ring.
+    let f = at(sx * x0, 3.70, r + 0.016);
+    m.lathe(&GRIP, f, Vec3::Z, &[[0.0525, -0.045], [0.056, -0.042], [0.056, 0.042], [0.0525, 0.045]], 18, false);
+    m.rbox(&ALU_FIT, f + Vec3::X * sx * 0.062, Vec3::new(0.016, 0.034, 0.040), 0.006, Quat::IDENTITY);
+    m.lathe(&ALU_FIT, f + Vec3::X * sx * 0.078, Vec3::X * sx, &[[0.026, 0.0], [0.026, 0.024], [0.016, 0.026], [0.016, 0.004], [0.0, 0.004]], 18, false);
+    m.tube(&STEEL, &[f + Vec3::new(sx * 0.09, 0.03, -0.03), f + Vec3::new(sx * 0.09, 0.045, -0.03)], &|_| 0.004, 6, true);
+    m.lathe(&STEEL, f + Vec3::new(sx * 0.09, 0.052, -0.03), Vec3::Z, &[[0.009, -0.002], [0.012, 0.0], [0.009, 0.002]], 10, false);
+    // the aft end's plug, and the toe's cap where the tube turns up
+    m.lathe(&RUBBER, at(sx * x0, ext::SKID_D[1], r), Vec3::Z, &[[r * 1.04, -0.02], [r * 1.04, 0.010], [r * 0.7, 0.022], [0.0, 0.024]], 18, true);
+    let a = ext::TOE_SWEEP;
+    let tip = at(sx * x0, ext::SKID_D[0] - a.sin() * ext::TOE_R, r + (1.0 - a.cos()) * ext::TOE_R);
+    m.lathe(&RUBBER, tip, Vec3::new(0.0, a.sin(), -a.cos()), &[[r * 1.04, -0.02], [r * 1.04, 0.010], [r * 0.7, 0.022], [0.0, 0.024]], 18, true);
+}
+
+/// Where the cross tubes come out of their fairings under the cabin: the
+/// rubber boot that seals each (it moves with the tube's outer half).
+pub fn cross_knee(m: &mut Mesh, sx: f32, d: f32) {
+    let x = sx * (ext::ROOT_X + 0.17);
+    m.lathe(&RUBBER, at(x, d, ext::cross_h(x)), Vec3::X * sx, &[[0.050, -0.02], [0.056, -0.012], [0.050, 0.0], [0.046, 0.012], [0.043, 0.03]], 18, true);
+}
+
+/// The cross tubes' clamps under the cabin, two bolts either side of each.
+pub fn cross_mounts(m: &mut Mesh) {
     for sx in [-1.0f32, 1.0] {
         for d in ext::CROSS_D {
-            for dz in [-0.085f32, 0.085] {
-                // a band round the skid tube, its bolt on the outside
-                m.lathe(&GRIP, at(sx * x0, d + dz, r), Vec3::Z, &[[0.0535, -0.014], [0.057, -0.012], [0.057, 0.012], [0.0535, 0.014]], 18, false);
-                m.bolt(&STEEL, at(sx * (x0 + 0.057), d + dz, r), Vec3::X * sx, 0.0075);
-                m.bolt(&STEEL, at(sx * x0, d + dz, r + 0.057), Vec3::Y, 0.0075);
-            }
-            // the step's clamp on the cross tube
-            for dz in [-0.048f32, 0.048] {
-                m.bolt(&STEEL, at(sx * (x0 - 0.17), d + dz, 0.513), Vec3::Y, 0.0070);
-            }
-            // the cross tube's clamp under the cabin
             for dx in [-0.10f32, 0.10] {
-                m.bolt(&STEEL, at(sx * (0.55 + dx), d, 0.419), Vec3::NEG_Y, 0.0085);
+                m.bolt(&STEEL, at(sx * (ext::ROOT_X + dx), d, 0.419), Vec3::NEG_Y, 0.0085);
             }
         }
-        for d in [2.15f32, 3.9] {
-            for dz in [-0.26f32, -0.09, 0.09, 0.26] {
-                m.bolt(&STEEL, at(sx * (x0 + r * 0.98), d + dz, r * 0.8), Vec3::X * sx, 0.0055);
-            }
-        }
-        // the tread's screws, and the end plugs of the skid tubes
-        for k in 0..9 {
-            let d = 1.86 + k as f32 * 0.291;
-            for dx in [-0.055f32, 0.055] {
-                m.screw(&SCREW_STEEL, at(sx * (x0 - 0.17) + dx, d, 0.5125), Vec3::Y, 0.0045, k as f32 + dx);
-            }
-        }
-        m.lathe(&RUBBER, at(sx * x0, ext::SKID_D[1], r), Vec3::Z, &[[r * 1.04, -0.02], [r * 1.04, 0.010], [r * 0.7, 0.022], [0.0, 0.024]], 18, true);
     }
 }
 

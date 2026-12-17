@@ -119,6 +119,9 @@ pub struct HeliState {
     pub fin_lift: f64,
     /// how much of the weight is on the skids (0..1)
     pub skid_load: f64,
+    /// how far the cross tubes are bent up by the ground, each side's front
+    /// and aft (m, besides the lasting sag of `Damage::skid`)
+    pub skid_flex: [[f64; 2]; 2],
     pub over: Over,
     pub warn: Warn,
     /// what is broken and what is straining (`damage.rs`)
@@ -156,6 +159,7 @@ impl HeliState {
             stab_lift: 0.0,
             fin_lift: 0.0,
             skid_load: 0.0,
+            skid_flex: [[0.0; 2]; 2],
             over: Over::default(),
             warn: Warn::default(),
             harm: damage::Harm::new(rc),
@@ -414,8 +418,12 @@ impl Plane {
             8 => sw(0),
             9 => sw(1),
             10 => h.show_fan,
-            // how far the skids have sagged (m, the mean of the two sides)
-            11 => 0.5 * (self.dmg.skid[0] + self.dmg.skid[1]) as f64,
+            // how far each cross tube's end is pushed up (m): left front,
+            // right front, left aft, right aft, the lasting sag and the bend
+            11..=14 => {
+                let (side, aft) = (((k - 11) % 2) as usize, ((k - 11) / 2) as usize);
+                self.dmg.skid[side] as f64 + h.skid_flex[side][aft]
+            }
             _ => 0.0,
         }) as f32
     }
@@ -851,7 +859,8 @@ impl Plane {
         });
         hs.over.vne += (ias - vne).max(0.0) / vne * dt;
         w.vrs = hs.rotor.vrs > 0.35 && airborne;
-        w.rbs = hs.rotor.stall > 0.12;
+        // (only a rotor at speed has a retreating blade to stall: stopped in a breeze it reads "stalled")
+        w.rbs = hs.rotor.stall > 0.12 && nr > 0.5;
         w.tail = hs.tail.vrs > 0.35 && airborne;
         w.eng_out = (airborne || powered) && hs.engines.iter().any(|e| e.phase != Phase::Flight) && (n_ok > 0 || airborne);
         // the blades' strain and warp, a blade letting go, the mast, the engines
@@ -860,7 +869,12 @@ impl Plane {
         hs.etl = smooth(5.0, 11.0, vip);
         // the shudder through translational lift, the ring state's buffet, the stall's, the rotor off speed
         let shudder = smooth(3.0, 7.0, vip) * (1.0 - smooth(9.0, 14.0, vip));
-        let vibe = 0.35 * shudder * smooth(0.3, 0.7, nr) + 0.8 * hs.rotor.vrs + 1.5 * hs.rotor.stall + 0.5 * hs.tail.vrs + 0.6 * smooth(0.30, 0.40, hs.rotor.mu) + (1.0 - nr).abs().min(0.5) * smooth(0.2, 0.5, nr);
+        // (the buffets are the turning blades' doing: a rotor stopped or barely
+        // turning in a breeze reads "stalled" and its advance ratio runs off to
+        // infinity, and neither shakes anything)
+        let turning = smooth(0.15, 0.45, nr);
+        let buffet = 0.8 * hs.rotor.vrs + 1.5 * hs.rotor.stall + 0.5 * hs.tail.vrs + 0.6 * smooth(0.30, 0.40, hs.rotor.mu);
+        let vibe = 0.35 * shudder * smooth(0.3, 0.7, nr) + buffet * turning + (1.0 - nr).abs().min(0.5) * smooth(0.2, 0.5, nr);
         self.dmg.vibe += vibe as f32;
         self.dmg.vibe = self.dmg.vibe.min(4.0);
         let _ = (lat, lon);
@@ -891,6 +905,7 @@ impl Plane {
         let was = self.on_ground;
         self.on_ground = false;
         hs.skid_load = 0.0;
+        hs.skid_flex = [[0.0; 2]; 2];
         // The ground further over the CG than it could have flown into it in a
         // step: terrain that has just loaded in finer than the guess it was
         // flying over (or was started on). It is put back over the ground,
@@ -929,37 +944,70 @@ impl Plane {
                 self.lose_fan(hs, rc, if water { "WATER" } else { "GROUND STRIKE" });
             }
         }
-        // the skids: points along each, between its front and rear legs
+        // The skids: points along each tube's flat run, between its front and
+        // rear legs, and up its toe, each a share of the cross tubes' spring.
+        // What touches is the tube's underside (the leg's `at` is its centre).
+        // A skid sagged by a hard landing sits higher on the cabin, swung up
+        // and out about the cross tubes' roots; a torn-off skid has none.
         let legs = spec.gear;
-        let mut pts: Vec<(DVec3, f64, f64, usize)> = Vec::with_capacity(12);
-        if rc.skids && legs.len() >= 4 {
-            for side in [-1.0, 1.0] {
+        // (point, spring, damper, leg, side: 0 left, 1 right, -1 not a skid)
+        let mut pts: Vec<(DVec3, f64, f64, usize, i8)> = Vec::with_capacity(20);
+        let mut skid_ends = [None; 2];
+        if let (Some(sk), true) = (&rc.skids, legs.len() >= 4) {
+            for (si, side) in [(0usize, -1.0f64), (1, 1.0)] {
                 let mine: Vec<usize> = (0..legs.len()).filter(|&i| legs[i].at.x * side > 0.0).collect();
                 let (Some(&front), Some(&rear)) = (mine.iter().min_by(|a, b| legs[**a].at.z.total_cmp(&legs[**b].at.z)), mine.iter().max_by(|a, b| legs[**a].at.z.total_cmp(&legs[**b].at.z))) else { continue };
-                for k in 0..4 {
-                    let t = k as f64 / 3.0;
-                    let at = legs[front].at.lerp(legs[rear].at, t);
+                skid_ends[si] = Some((front, rear));
+                if !(self.dmg.gear[front] && self.dmg.gear[rear]) {
+                    continue;
+                }
+                let sag = self.dmg.skid[si] as f64;
+                let swing = |p: DVec3| -> DVec3 {
+                    // (turned about the root, in the side's own sense, by what lifts it `sag`)
+                    let (u, v) = (p.x.abs() - sk.root[0], p.y - sk.root[1]);
+                    let a = sag / u.max(0.1);
+                    let (s, c) = a.sin_cos();
+                    DVec3::new(side * (sk.root[0] + u * c - v * s), sk.root[1] + u * s + v * c, p.z)
+                };
+                let (k, cc) = (legs[front].k + legs[rear].k, legs[front].c + legs[rear].c);
+                const FLAT: usize = 7;
+                for n in 0..FLAT {
+                    let t = n as f64 / (FLAT - 1) as f64;
                     let leg = if t < 0.5 { front } else { rear };
-                    pts.push((at, legs[leg].k * 0.5, legs[leg].c * 0.5, leg));
+                    pts.push((swing(legs[front].at.lerp(legs[rear].at, t)), k / FLAT as f64, cc / FLAT as f64, leg, si as i8));
+                }
+                let [z0, r, sweep] = sk.toe;
+                let base = legs[front].at;
+                for n in 1..=3 {
+                    let a = sweep * n as f64 / 3.0;
+                    let p = DVec3::new(base.x, base.y + r * (1.0 - a.cos()), z0 - r * a.sin());
+                    pts.push((swing(p), k / FLAT as f64, cc / FLAT as f64, front, si as i8));
                 }
             }
         } else {
             for (i, l) in legs.iter().enumerate() {
-                pts.push((l.at, l.k, l.c, i));
+                if self.dmg.gear[i] {
+                    pts.push((l.at, l.k, l.c, i, -1));
+                }
             }
         }
-        // (a spread skid sits higher on the fuselage: it sags lower to the ground)
-        for p in pts.iter_mut() {
-            p.0.y += self.dmg.skid[(p.0.x > 0.0) as usize] as f64;
-        }
         let mut sink = [0.0f64; 2];
+        // how fast each side's skid is pushed outboard across the ground where
+        // it bears (its leading edge digs in), and the weight on it
+        let mut across = [0.0f64; 2];
+        let mut side_nf = [0.0f64; 2];
+        // each skid point's station and how deep its underside is (m; < 0: clear)
+        let mut depth: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
         let fwd_w = self.rot * DVec3::NEG_Z;
         self.compress = [0.0; crate::aircraft::MAX_GEAR];
         let mut nf_sum = 0.0;
-        for (at, k, cc, leg) in pts {
+        for (at, k, cc, leg, side) in pts {
             let r = at - cg;
-            let p = self.pos + self.rot * r;
+            let p = self.pos + self.rot * r - upw * legs[leg].wheel_r;
             let Some((pen, water, gh)) = height(p) else { continue };
+            if side >= 0 {
+                depth[side as usize].push((at.z, pen));
+            }
             if pen <= 0.0 {
                 continue;
             }
@@ -971,8 +1019,8 @@ impl Plane {
             if !was {
                 hs.over.touchdown = hs.over.touchdown.max(-vn);
             }
-            let side = (at.x > 0.0) as usize;
-            sink[side] = sink[side].max(-vn);
+            let si = (at.x > 0.0) as usize;
+            sink[si] = sink[si].max(-vn);
             self.on_ground = true;
             if leg < self.compress.len() {
                 self.compress[leg] = self.compress[leg].max(pen.min(0.2));
@@ -983,18 +1031,61 @@ impl Plane {
             nf_sum += nf;
             let tang = pv - upw * vn;
             let along = (fwd_w - upw * fwd_w.dot(upw)).normalize_or_zero();
-            let across = upw.cross(along);
-            let (vl, vc) = (tang.dot(along), tang.dot(across));
-            let mu = if rc.skids { rc.skid_mu } else { [0.02 + 0.6 * (c.brake || self.parking_brake) as u8 as f64, 0.8] };
+            let across_w = upw.cross(along);
+            let (vl, vc) = (tang.dot(along), tang.dot(across_w));
+            if side >= 0 && nf > 0.0 {
+                // (`across_w` points left: moving left, the left skid leads)
+                let s = side as usize;
+                side_nf[s] += nf;
+                across[s] = across[s].max(if s == 0 { vc } else { -vc });
+            }
+            let mu = if let Some(sk) = &rc.skids { sk.mu } else { [0.02 + 0.6 * (c.brake || self.parking_brake) as u8 as f64, 0.8] };
             let speed = tang.length().max(0.08);
-            let f = upw * nf - (along * (mu[0] * vl) + across * (mu[1] * vc)) * (nf / speed);
+            let f = upw * nf - (along * (mu[0] * vl) + across_w * (mu[1] * vc)) * (nf / speed);
             *force_w += f;
             *torque_b += r.cross(self.rot.inverse() * f);
         }
         hs.skid_load = (nf_sum / (mass * 9.81)).min(1.5);
+        // How far each cross tube's end is pushed up: the skid is a stiff
+        // tube, so it lies along the lowest line over all its points' depths
+        // (it rests on the highest of the ground under it, front and aft).
+        if let Some(sk) = &rc.skids {
+            for s in 0..2 {
+                hs.skid_flex[s] = damage::support(&depth[s], sk.cross_z).map(|d| d.clamp(0.0, 0.25));
+            }
+        }
+        // A skid torn off: down too hard, or dug in moving sideways with the
+        // weight on it, or a collapsed one taking another blow.
+        let mut torn = [false; 2];
+        if let Some(sk) = &rc.skids {
+            for s in 0..2 {
+                let Some((front, rear)) = skid_ends[s] else { continue };
+                if !(self.dmg.gear[front] && self.dmg.gear[rear]) {
+                    continue;
+                }
+                let why = if sink[s] >= sk.tear[0] || (self.dmg.skid[s] >= crate::damage::SKID_COLLAPSED && sink[s] > rc.structure.sink[0] && !was) {
+                    Some("HARD LANDING")
+                } else if across[s] >= sk.tear[1] && side_nf[s] > 0.25 * mass * 9.81 {
+                    Some("DUG IN SIDEWAYS")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    let at = self.pos + self.rot * ((legs[front].at + legs[rear].at) * 0.5 - cg);
+                    self.tear_skid(hs, s, front, rear, at, why);
+                    // (digging in, it took most of the slide out before it let go)
+                    if why == "DUG IN SIDEWAYS" {
+                        let left = self.rot * DVec3::NEG_X;
+                        let side = left - upw * left.dot(upw);
+                        self.vel -= side * (0.6 * self.vel.dot(side));
+                    }
+                    torn[s] = true;
+                }
+            }
+        }
         // past the limit drop the skids yield, and soak up some of the sink
         for (side, vn) in sink.into_iter().enumerate() {
-            if vn > rc.structure.sink[0] && (!was || vn > rc.structure.sink[1]) {
+            if !torn[side] && vn > rc.structure.sink[0] && (!was || vn > rc.structure.sink[1]) {
                 let took = self.skid_sink(rc, side, vn);
                 let v_dn = -self.vel.dot(upw);
                 if v_dn > 0.0 {

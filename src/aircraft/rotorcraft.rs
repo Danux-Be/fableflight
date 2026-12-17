@@ -302,6 +302,28 @@ pub struct Structure {
     pub exhausts: &'static [glam::DVec3],
 }
 
+/// A skid gear's shape and strength (the skids' ends are `Spec::gear`'s
+/// legs, front and rear on each side; each side's skid is drawn as the
+/// pieces whose role is its front leg's `Role::Gear`).
+#[derive(Clone, Debug)]
+pub struct Skids {
+    /// friction on the ground: along the skids and across them
+    pub mu: [f64; 2],
+    /// the upturned toe: where it starts (body z), its bend's radius (m)
+    /// and how far it turns (rad)
+    pub toe: [f64; 3],
+    /// where the cross tubes come out of the cabin (body x out, y): a
+    /// skid pushed up swings up and out about here as the tubes bend
+    pub root: [f64; 2],
+    /// the cross tubes' stations (body z, front and aft): where the
+    /// deflection is drawn (`Input::Rotor(11..=14)`)
+    pub cross_z: [f64; 2],
+    /// a skid is torn off meeting the ground faster than this (m/s down),
+    /// or with the skid moving across itself faster than this while it
+    /// carries weight (m/s: it digs in sideways)
+    pub tear: [f64; 2],
+}
+
 /// Everything about a helicopter that is not in the rest of `Spec`.
 #[derive(Clone, Debug)]
 pub struct Rotorcraft {
@@ -314,10 +336,8 @@ pub struct Rotorcraft {
     pub afcs: Afcs,
     /// the rotor brake's torque (N m at the main rotor), if it has one
     pub rotor_brake: Option<f64>,
-    /// skids (true) or wheels: on skids it slides, on wheels it rolls
-    pub skids: bool,
-    /// friction of the skids on the ground: along them and across
-    pub skid_mu: [f64; 2],
+    /// skids (on them it slides), or None: wheels (it rolls)
+    pub skids: Option<Skids>,
     /// how it breaks
     pub structure: Structure,
 }

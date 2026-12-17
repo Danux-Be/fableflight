@@ -27,7 +27,7 @@ A type is a helicopter when `Spec::rotor` is `Some(&Rotorcraft)` and its engine 
 - **Engines.** Turboshafts with Ng, N2, TOT, torque, fuel flow and the FLI. Each has a main switch (OFF/IDLE/FLT), a crank, light-off and idle sequence, the AEO and OEI ratings with their timers, and a limiter (TQ, N1, TOT).
 - **AFCS.** SAS, attitude hold with fly-through, heading hold below 20 m/s and turn coordination above it, beep trim, and upper modes (HDG, ALT, V/S, IAS). The autopilot panel's keys map onto them.
 - **The pilot's hand.** A game stick hard over adds only part of the cyclic's and the pedals' real travel to the trim (`HAND`), which gives about 50°/s of roll or pitch in the hover. The keys raise the collective at `LEVER_RATE` and only creep past the take-off rating. With the feet off the pedals, the AFCS feeds the collective's torque forward to them. On letting go, the attitude held is kept within 10° nose down, 11° up and 30° of bank. These are estimates and game simplifications. `cargo test handling_probe -- --ignored --nocapture` prints the response.
-- **Ground.** Terrain that loads in over the aircraft lifts it back above the ground instead of striking it, and the contact springs are limited to their travel. Flying level into a steep slope is a crash. Skids with friction, running landings, dynamic rollover on one skid, and per-side sink rates that spread or collapse the skids.
+- **Ground.** Terrain that loads in over the aircraft lifts it back above the ground instead of striking it, and the contact springs are limited to their travel. Flying level into a steep slope is a crash. Skids with friction, running landings, dynamic rollover on one skid, and per-side sink rates that spread or collapse the skids. The skids touch with their tubes' undersides, at seven points along each flat run and three up the toe, so a nose-low touchdown lands on the toes rather than sinking them into the ground. Each cross tube is a spring: the ground's push is worked out at each one, front and aft on each side, from the lowest straight line over the skid's points (the tube is stiff, so it rests on the highest ground under it), and drawn: the skid swings up and out about the cross tubes' roots under the cabin and pitches between its two tubes. A hard landing's lasting sag is drawn and felt the same way. The H145's CG is close to its aft cross tube, so the aft tubes bend about 6 cm parked and the front ones about 1.5 cm (estimates).
 
 `cargo run --release -- --fly-check h145` prints the hover, speed, climb, range and autorotation figures. The H145's measured results against Airbus's figures are in the comments of `src/aircraft/h145/flight.rs`.
 
@@ -46,16 +46,17 @@ All the damage code is in `src/plane/heli/damage.rs`. Each type's `Structure` se
 - **Blade strikes.** While the rotor is near the ground, buildings, trees or water, each blade is traced from root to tip as it flaps and bends. The innermost station inside something is where it strikes. A composite blade shatters back from that point, in two or three pieces, and a metal one bends and snaps. The pieces leave as debris along the blade's path at the speed they had, spinning about the rotor's axis. A lighter blow against the ground, a building or a trunk (near the tip, or with the rotor slowing down) bends the blade instead: it keeps a sharp crease (`Blade::kink`) that is drawn, also on the wreck, and that costs it lift and balance. The strike brakes the rotor and shoves the fuselage. A sudden stop can seize the transmission, and the fuselage then yaws hard.
 - **Imbalance.** What is left of each blade adds up to a 1/rev force at the hub. Blades out of track add a 1/rev moment. Both shake the aircraft and the camera. The mounts take fatigue from the load, and the mast shears when they give way.
 - **Overstress in flight.** Overspeed past VNE, rotor overspeed, g past the limit, mast moment, deep stall and blade root loads all strain the blades. Past a yield point the blades take a lasting bend (`Blade::warp`). The shader draws the bend, and the blades lose lift and go out of track. The weakest blade fails at last.
-- **The rest.** A Fenestron strike destroys the anti-torque, and the fuselage spins. A hard tail strike breaks the boom off, and its lights and antennas go with it. (Build anything mounted on the boom or fin into the tail's own pieces: what is in a fuselage piece stays behind.) Skids spread, then collapse. Debris in an intake, or a hot engine, costs power and may start a fire, with smoke from the exhausts. A wreck on its side, or with no rotor, ends as a crash once it comes to rest. Below 6 m/s it ends as a gentle crash, with no crater or fireball unless an engine was burning.
+- **The rest.** A Fenestron strike destroys the anti-torque, and the fuselage spins. A hard tail strike breaks the boom off, and its lights and antennas go with it. (Build anything mounted on the boom or fin into the tail's own pieces: what is in a fuselage piece stays behind.) Skids spread, then collapse. A skid is torn off by a drop past `Skids::tear[0]` (6 m/s on the H145) or by digging its leading edge in while sliding sideways past `tear[1]` (6 m/s) with weight on it, as in a drifting touchdown. It leaves as debris with the outer halves of its cross tubes (each side is drawn as the pieces whose role is its front leg's `Role::Gear`), the slide loses most of its speed, and that side comes down on the belly, which can roll the aircraft into a rotor strike. Debris in an intake, or a hot engine, costs power and may start a fire, with smoke from the exhausts. A wreck on its side, or with no rotor, ends as a crash once it comes to rest. Below 6 m/s it ends as a gentle crash, with no crater or fireball unless an engine was burning.
 - **What it reports.** Notes go to the damage report, translated through the `damage.*` keys. Particles go through `HeliState::harm.fx` (`game/combat.rs` `heli_fx`) and sounds through `harm.sounds`.
 
 Scenario flags, for testing and screenshots:
 
 ```
---aircraft h145 --heli-crash rotor-strike|hard-landing|collapse|tail-strike|rollover|overspeed
+--aircraft h145 --heli-crash rotor-strike|hard-landing|collapse|skid-tear|tail-strike|rollover|overspeed
 --aircraft h145 --damage warp=0.8            (the blades strained past their yield, so they bend; warp3=1 for blade 3 only)
 --aircraft h145 --damage bend=0.5            (every blade creased by a strike and bent up 0.5 rad; bend3=0.5 for blade 3 only)
 --aircraft h145 --damage seized,fire1,eng2=0.5,mast,skids=0.4,lskid=0.2
+--aircraft h145 --damage lskidoff            (the left skid torn off; rskidoff for the right)
 ```
 
 `cargo test --bin fablegame plane::heli::damage_tests` covers, among others:
@@ -65,6 +66,8 @@ Scenario flags, for testing and screenshots:
 - flying within the limits strains nothing;
 - a gentle touchdown breaks nothing;
 - a hard landing spreads the skids and a harder one collapses them;
+- parked, and after a hard landing, the skids are drawn on the ground (within a centimetre), not in it or over it;
+- a skid that digs in sideways is torn off and leaves as debris, and the trailing one stays on;
 - a tail strike takes the Fenestron and the fuselage spins;
 - blades that graze the ground bend and stay bent;
 - no light is left behind when the tail goes;
@@ -78,20 +81,23 @@ The strengths, impulse shares and strain rates are estimates, chosen so the sequ
 `src/audio/rotor.rs` is a procedural source for any rotorcraft. Each frame, `game/sound.rs` fills it in from `HeliState`.
 
 - The main rotor's blade-passing thump, at NR × blades / 60 Hz: 31.9 Hz for the H145 at 383 rpm. It is a harmonic series, brighter when the loading is impulsive.
-- The chop. Alone, the thump is nearly a pure tone: a hum. So each blade's passage also has a knock and a rush of air, no two blades quite alike, and the airstream's noise is beaten by the rotor's wake. The strengths are estimates, not fitted to a recording.
+- The whop. At ~32 Hz the thump is mostly below what laptop speakers and headphones give out, so on its own the rotor was a quiet hum (63 % of the sound outside, 85 % in the cabin, lay under 60 Hz). Each blade's passage therefore throws a short, hard burst of low and mid noise (about 100 Hz to 1.5 kHz) that snaps on in a millisecond and is gone within a third of the spacing. It is harder with the load, in forward flight and when the blades slap.
+- The chop. Each blade's passage also has a knock and a rush of air, no two blades quite alike, and the airstream's noise is beaten by the rotor's wake. The strengths are estimates, not fitted to a recording.
 - Blade slap (blade-vortex interaction) in descents, decelerations and the vortex ring. High-speed impulsive noise as the advancing tip nears Mach 0.9.
 - The Fenestron's whine. Its blades are unevenly spaced, so the tone spreads over several shaft harmonics (`FAN_SPREAD`). An open tail rotor gives one tone.
 - The turbines: the Ng whine, the starter, the igniters, the light-off and the exhaust.
 - The main gearbox's mesh tones, which are loud in the cabin.
 - With damage, a once-per-revolution beat and rattles, a grind as the rotor winds down, and the strike, shatter, tear and clatter events.
 - Rotor RPM horns (low: a warble; high: a steady tone) and CAS chimes. On the H145 the chimes key on new `h145::cockpit::cas_bits`.
-- Outside, Doppler and directivity apply. Inside, the turbines are muffled and the gearbox and thump come through the structure.
+- Outside, Doppler and directivity apply. Inside, the thump comes through the structure, the whop through the roof with the panels buzzing in time with it, and the gearbox's and turbines' whine from just overhead. A turbine helicopter's cabin is loud, mostly in those.
+- The mix (`T_*` and `I_*` in `rotor.rs`) was set by measurement against the other aircraft, not from acoustic data. Close by, outside and in the cabin, the H145 is within about 2 dB of a light single's take-off roll, with a third or less of it under 60 Hz.
 
 `cargo test --bin fablegame audio::tests` checks these:
 
 - the fundamental against NR: 31.90 Hz measured, 31.92 Hz expected;
 - the Doppler shift: 38.80 Hz measured at 60 m/s closing, 38.76 Hz expected;
 - that the sound swells and fades with each blade, hovering and in cruise, outside and in the cabin;
+- that it is about as loud as a light single at take-off power and not mostly sub-bass, from the chase camera and in the cabin (`a_helicopter_is_loud_and_audible`);
 - that the slap is heard;
 - that the cabin is quieter and darker than outside;
 - that the Fenestron spreads its tone;
@@ -123,7 +129,7 @@ To listen, render the demo scenes to a WAV with `AUDIO_DEMO=/path/out.wav AUDIO_
    - `Transmission`, `Limits` (the VNE table, the NR ranges), `Afcs`;
    - `Structure`: composite or metal, skid sink limits, boom, mounts, seizure torque, intakes and exhausts.
 3. Write the `Spec` with `rotor: Some(&ROTOR)`, `Engine::Rotor` and `sound: Sound::Rotor`. Register it in `aircraft::BUILTIN`.
-4. Build the rotor with `rotorcraft::add_main_rotor`. It makes the head (`Role::RotorHead`), one piece per blade (`Role::Blade(k)`, driven by `Input::Blade`/`BladePitch`) and the disc. The renderer then bends, blurs and breaks them from the blade state with no type-specific code. Drive the skids with `Input::Rotor(11)` (sag) and the fan with `Input::Rotor(10)`. The other `Input::Rotor(n)` channels are listed in `airframe.rs`.
+4. Build the rotor with `rotorcraft::add_main_rotor`. It makes the head (`Role::RotorHead`), one piece per blade (`Role::Blade(k)`, driven by `Input::Blade`/`BladePitch`) and the disc. The renderer then bends, blurs and breaks them from the blade state with no type-specific code. Give it `skids: Some(Skids { .. })` (friction, the toe, the cross tubes' roots and stations, the tear limits) or `None` for wheels. Draw each side's skid and the outer halves of its cross tubes as pieces with its front leg's `Role::Gear`, turned about the cross tubes' roots by `Input::Rotor(11..=14)` (each cross tube end's deflection; see the H145's `exterior::skids`), and the fan with `Input::Rotor(10)`. The other `Input::Rotor(n)` channels are listed in `airframe.rs`.
 5. Add the cockpit with hotspots, as `AGENTS.md` describes. The switch bits in `rotorcraft::bits` are shared.
 6. Verify:
    - run `cargo test` (the heli, damage, audio and hotspot tests);

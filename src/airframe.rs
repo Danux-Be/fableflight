@@ -669,7 +669,9 @@ pub enum Input {
     /// rotor's tip-path plane tilted forward (rad), 5 tilted toward the
     /// advancing side (rad), 6 the coning (rad), 7 the rotor brake lever
     /// (0 off, 1 on), 8 and 9 engine 1's and 2's main switch (0 OFF, 0.5 IDLE, 1 FLT),
-    /// 10 the anti-torque fan's angle (rad), 11 how far the skids have sagged (m)
+    /// 10 the anti-torque fan's angle (rad), 11 to 14 how far each cross
+    /// tube's end is pushed up (m: left front, right front, left aft, right
+    /// aft; the ground's push and a hard landing's lasting sag)
     Rotor(u8),
     /// main rotor blade `n`'s flap (rad, up +), and its feathering pitch (rad)
     Blade(u8),

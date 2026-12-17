@@ -1058,54 +1058,99 @@ pub const SKID_X: f32 = 1.16;
 pub const SKID_R: f32 = 0.040;
 pub const SKID_D: [f32; 2] = [1.62, 4.40];
 pub const CROSS_D: [f32; 2] = [2.08, 3.97];
+/// The upturned toe: a bend of 0.30 m radius, turned through 81°.
+pub const TOE_R: f32 = 0.30;
+pub const TOE_SWEEP: f32 = FRAC_PI_2 * 0.9;
+/// Where each cross tube leaves its fairing under the cabin (`x` out, `h`
+/// up; est.): the outer half bends about here, as the tubes do under load.
+pub const ROOT_X: f32 = 0.55;
+pub const ROOT_H: f32 = 0.553;
+/// The cross tube's height over the ground at `x` across: upright at the
+/// skids, flat across the belly.
+pub fn cross_h(x: f32) -> f32 {
+    let ax = (x.abs() / SKID_X).min(1.0);
+    SKID_R + (0.56 - SKID_R) * (1.0 - ax.powi(6)).max(0.0).powf(0.5)
+}
+/// One cross tube from `x0` to `x1` across, at station `d`.
+fn cross_tube(m: &mut Mesh, d: f32, x0: f32, x1: f32) {
+    let pts: Vec<Vec3> = (0..=12).map(|k| {
+        let x = x0 + (x1 - x0) * k as f32 / 12.0;
+        at(x, d, cross_h(x))
+    }).collect();
+    m.tube(&SKID_PAINT, &pts, &|_| 0.042, 14, true);
+}
+
+/// The skid gear. The cross tubes are aluminium springs: under the weight
+/// they bend at the knee, the skids splay out and the cabin settles, and a
+/// drop past the limit bends them for good or tears a skid away
+/// (`plane::heli` works out how far: `Input::Rotor(11..=14)`, each cross
+/// tube end's deflection, the lasting sag included). So each side is a
+/// piece of its own that turns up and out about the cross tubes' roots
+/// under the cabin, and its skid tube pitches between its two cross tubes;
+/// the outer half of each cross tube turns with its own end. The middle of
+/// the cross tubes stays on the cabin, and with it whatever is left when a
+/// skid is torn off.
 fn skids(b: &mut Builder) {
-    let mut m = Mesh::default();
-    for sx in [-1.0f32, 1.0] {
+    let lever = SKID_X - ROOT_X;
+    let span = CROSS_D[1] - CROSS_D[0];
+    let mid = 0.5 * (CROSS_D[0] + CROSS_D[1]);
+    // The cross tubes' middles, their fairings and their clamps under the cabin.
+    let mut fixed = Mesh::default();
+    for d in CROSS_D {
+        cross_tube(&mut fixed, d, -ROOT_X - 0.04, ROOT_X + 0.04);
+        for sx in [-1.0f32, 1.0] {
+            fixed.rbox(&SKIN, at(sx * ROOT_X, d, 0.53), Vec3::new(0.16, 0.05, 0.11), 0.04, Quat::IDENTITY);
+        }
+    }
+    details::cross_mounts(&mut fixed);
+    b.fixed("cross tubes", G_GEAR, fixed);
+    for (side, sx) in [(0u8, -1.0f32), (1, 1.0)] {
         let x = sx * SKID_X;
-        let y0 = SKID_R;
+        // (left: about -Z, so that a positive turn lifts the skid on either side)
+        let axis = Vec3::Z * sx;
+        let root = at(sx * ROOT_X, mid, ROOT_H);
+        let [front, rear] = [Input::Rotor(11 + side), Input::Rotor(13 + side)];
+        // the side's mount: up and out by the mean of its two ends
+        let mount = b.add(["left skid mount", "right skid mount"][side as usize], G_GEAR, Mesh::default(), Anim::hinge2(Drive::new(front, 0.5 / lever), Drive::new(rear, 0.5 / lever)), root, axis, None);
+        b.role(mount, Role::Gear(side));
+        // the skid tube itself, pitched by the difference between its ends
+        let mut m = Mesh::default();
         let mut pts = Vec::new();
-        // the upturned toe: a quarter circle of 0.30 m
         for k in (0..=8).rev() {
-            let a = k as f32 / 8.0 * FRAC_PI_2 * 0.9;
-            pts.push(at(x, SKID_D[0] - a.sin() * 0.30, y0 + (1.0 - a.cos()) * 0.30));
+            let a = k as f32 / 8.0 * TOE_SWEEP;
+            pts.push(at(x, SKID_D[0] - a.sin() * TOE_R, SKID_R + (1.0 - a.cos()) * TOE_R));
         }
-        pts.push(at(x, SKID_D[1], y0));
+        for k in 1..=6 {
+            pts.push(at(x, SKID_D[0] + (SKID_D[1] - SKID_D[0]) * k as f32 / 6.0, SKID_R));
+        }
         m.tube(&SKID_PAINT, &pts, &|_| SKID_R, 14, true);
-        // wear shoes under the skid
-        for d in [2.15f32, 3.9] {
-            m.rbox(&mt(mat::STEEL, 0.35, 0.35, 0.36), at(x, d, 0.006), Vec3::new(0.024, 0.006, 0.30), 0.004, Quat::IDENTITY);
+        // the saddles where the cross tubes meet it, on top (flush underneath)
+        for d in CROSS_D {
+            m.tube(&SKID_PAINT, &[at(x, d - 0.07, SKID_R + 0.012), at(x, d + 0.07, SKID_R + 0.012)], &|_| 0.052, 14, true);
         }
-        // the long step on two brackets off the cross tubes
+        // the long step, clamped on the cross tubes where they turn down, and
+        // braced from its outer edge to their knees
         let sh = 0.50;
         let sxs = sx * (SKID_X - 0.17);
-        m.rbox(&STEP_TREAD, at(sxs, (CROSS_D[0] + CROSS_D[1]) * 0.5, sh), Vec3::new(0.07, 0.012, 1.25), 0.006, Quat::IDENTITY);
+        m.rbox(&STEP_TREAD, at(sxs, mid, sh), Vec3::new(0.07, 0.012, 1.25), 0.006, Quat::IDENTITY);
         for d in CROSS_D {
-            m.tube(&SKID_PAINT, &[at(sxs, d, sh - 0.012), at(sx * (SKID_X - 0.07), d, sh - 0.012)], &|_| 0.012, 8, true);
+            let knee = SKID_X - 0.04;
+            m.tube(&SKID_PAINT, &[at(sxs + sx * 0.055, d + 0.045, sh - 0.014), at(sx * knee, d + 0.045, cross_h(knee) + 0.02)], &|_| 0.011, 8, true);
+        }
+        details::skid(&mut m, sx);
+        let tube = b.add(["left skid", "right skid"][side as usize], G_GEAR, m, Anim::hinge2(Drive::new(rear, 1.0 / span), Drive::new(front, -1.0 / span)), at(x, mid, SKID_R), Vec3::NEG_X, Some(mount));
+        b.role(tube, Role::Gear(side));
+        // the cross tubes' outer halves, each bent by its own end
+        for (i, d) in CROSS_D.into_iter().enumerate() {
+            let mut c = Mesh::default();
+            let (x0, x1) = if sx < 0.0 { (-SKID_X, -ROOT_X + 0.04) } else { (ROOT_X - 0.04, SKID_X) };
+            cross_tube(&mut c, d, x0, x1);
+            details::cross_knee(&mut c, sx, d);
+            let names = [["left front cross tube", "left aft cross tube"], ["right front cross tube", "right aft cross tube"]];
+            let k = b.add(names[side as usize][i], G_GEAR, c, Anim::hinge(Drive::new([front, rear][i], 1.0 / lever)), at(sx * ROOT_X, d, ROOT_H), axis, None);
+            b.role(k, Role::Gear(side));
         }
     }
-    // The cross tubes: up from the skids, arching in under the belly's fairings.
-    for d in CROSS_D {
-        let mut pts = Vec::new();
-        for k in 0..=16 {
-            let t = k as f32 / 16.0;
-            let x = -SKID_X + 2.0 * SKID_X * t;
-            let ax = x.abs() / SKID_X;
-            // upright at the skids, flat across the belly
-            let h = SKID_R + (0.56 - SKID_R) * (1.0 - ax.powi(6)).max(0.0).powf(0.5);
-            pts.push(at(x, d, h));
-        }
-        m.tube(&SKID_PAINT, &pts, &|_| 0.042, 14, true);
-        // the saddles on the skids and the fairings where they meet the belly
-        for sx in [-1.0f32, 1.0] {
-            m.tube(&SKID_PAINT, &[at(sx * SKID_X, d - 0.07, SKID_R), at(sx * SKID_X, d + 0.07, SKID_R)], &|_| 0.052, 14, true);
-            m.rbox(&SKIN, at(sx * 0.55, d, 0.53), Vec3::new(0.16, 0.05, 0.11), 0.04, Quat::IDENTITY);
-        }
-    }
-    // (spread by a hard landing the cross tubes bend and the skids ride up
-    // against the fuselage: `Damage::skid`, through `Input::Rotor(11)`)
-    details::skids(&mut m);
-    let k = b.add("skids", G_GEAR, m, Anim::slide(Drive::new(Input::Rotor(11), 1.0), Vec3::Y), Vec3::ZERO, Vec3::X, None);
-    b.role(k, Role::Gear(0));
 }
 
 // ---------------------------------------------------------------- lights, antennas, wire cutters

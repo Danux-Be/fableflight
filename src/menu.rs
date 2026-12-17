@@ -969,7 +969,8 @@ pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
         ("Num 5", "force trim release (hold)"),
         ("F4", "start / stop the engines (automatic)"),
         ("Num + / Num -", "engine main switches up / down"),
-        ("Num *", "rotor brake"),
+        ("I", "engine main switches: both OFF / both IDLE"),
+        ("Num *", "rotor brake (with the engines OFF)"),
         ("Num /", "stability augmentation (AFCS) on / off"),
     ]),
     ("ALL AIRCRAFT", &[

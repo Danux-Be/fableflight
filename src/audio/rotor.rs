@@ -7,7 +7,12 @@
 //!   deep thump that grows with the rotor's thrust. Its harmonics fall off
 //!   steeply when the loading is smooth and slowly when it is impulsive.
 //!   That alone is nearly a pure 32 Hz tone, which is a hum (and nothing at
-//!   all on small speakers); what makes it a helicopter is the next two:
+//!   all on small speakers); what makes it a helicopter is the next three:
+//! - **The whop**: what the ear takes for a helicopter. Each blade throws a
+//!   short, hard burst of air (low and mid noise, about 100 Hz to 1.5 kHz)
+//!   that snaps on as it passes and is gone within a third of the spacing.
+//!   It carries the beat on speakers too small for the thump, and it grows
+//!   with the load, the forward speed and blade slap.
 //! - **The chop**: each blade's passage is also a knock (a short burst at
 //!   some 90 and 210 Hz that dies away before the next blade comes) and a
 //!   rush of air (broadband noise that swells and fades with each blade:
@@ -36,8 +41,10 @@
 //!
 //! Outside, the rotor's speeds are Doppler-shifted (`closing`), and each part
 //! is louder where it radiates (`elev`, `front`). Inside, the thump comes
-//! through the structure and the gearbox whine through the roof, the
-//! turbines are muffled, and blade slap and the fan are faint.
+//! through the structure, the whop through the roof with the panels buzzing
+//! in time with it, and the gearbox's and the turbines' whine from just
+//! overhead (a turbine helicopter's cabin is loud, mostly in those); blade
+//! slap and the fan are faint.
 //!
 //! The frequencies of the turbines and the gearbox are estimates chosen to
 //! sound right. No acoustic data was used; see docs/helicopters.md.
@@ -100,6 +107,24 @@ const FAN_SPREAD: f32 = 0.16;
 /// as the ear needs it to hear blades rather than a tone.)
 const BLADES: [(f32, f32); 8] = [(1.30, 0.0), (0.86, 0.030), (1.06, -0.022), (0.80, 0.016), (0.98, -0.034), (1.12, 0.02), (0.84, -0.015), (1.0, 0.01)];
 
+/// The mix (est.: measured against the other aircraft rather than taken
+/// from acoustic data; audio.rs `a_helicopter_is_loud_and_audible` holds it). Outside: the thump (the
+/// blade passing's harmonics, mostly too low for small speakers), each
+/// blade's knock, its whop, the rush behind it, and the whole.
+const T_THUMP: f32 = 0.16;
+const T_KNOCK: f32 = 1.0;
+const T_WOP: f32 = 2.0;
+const T_CHUFF: f32 = 0.7;
+const T_OUT: f32 = 0.85;
+/// Inside: the low-passed thump, the whop through the roof, the panels'
+/// buzz, the turbines' whine, the gearbox's, and the whole.
+const I_THUMP: f32 = 0.5;
+const I_WOP: f32 = 0.9;
+const I_BUZZ: f32 = 0.6;
+const I_WHINE: f32 = 0.5;
+const I_GEAR: f32 = 3.0;
+const I_OUT: f32 = 0.95;
+
 pub(super) struct Rotor {
     /// what the game asked for, and the smoothed values the sound follows
     t: Heli,
@@ -117,6 +142,10 @@ pub(super) struct Rotor {
     fan_w_for: (f32, bool),
     /// the air each blade rushes through: two bands, and the slow drift of it all
     chuff_bp: [Bq; 2],
+    /// each blade's whop: the burst of air it throws as it passes, in three bands
+    wop_bp: [Bq; 3],
+    /// the cabin's panels buzzing with the blades' beat
+    buzz_bp: Bq,
     drift: [f32; 2],
     /// how strongly the passing blade's wake is blowing just now, about 0..1.3 (`Synth` chops the airstream's noise with it)
     pub(super) wash: f32,
@@ -151,6 +180,8 @@ impl Rotor {
             fan_w: [(0.0, 0.0); NF],
             fan_w_for: (-1.0, false),
             chuff_bp: [Bq::new(Bq::bp, 380.0, 0.7), Bq::new(Bq::bp, 1150.0, 0.6)],
+            wop_bp: [Bq::new(Bq::bp, 170.0, 0.8), Bq::new(Bq::bp, 480.0, 0.9), Bq::new(Bq::bp, 1300.0, 0.8)],
+            buzz_bp: Bq::new(Bq::bp, 300.0, 1.6),
             drift: [0.0; 2],
             wash: 0.0,
             slap_bp: Bq::new(Bq::bp, 650.0, 0.8),
@@ -192,11 +223,11 @@ impl Rotor {
             sm(&mut c.eng_power[e], t.eng_power[e], 0.08);
         }
         (c.on, c.blades, c.fan_blades, c.fenestron, c.lit, c.starter, c.ng_hz, c.rev_100) = (t.on, t.blades, t.fan_blades, t.fenestron, t.lit, t.starter, t.ng_hz, t.rev_100);
-        // The thump: smooth loading falls off steeply (h^-2.4), slap and the
-        // advancing tip's shocks keep the upper harmonics up (to h^-1).
+        // The thump: smooth loading falls off steeply (h^-1.8), slap and the
+        // advancing tip's shocks keep the upper harmonics up (to h^-1.2).
         let hsi = smooth(0.80, 0.92, c.tip_mach);
         let imp = (c.slap + hsi).min(1.0);
-        let ex = 2.4 - 1.4 * imp;
+        let ex = 1.8 - 0.6 * imp;
         let bpf = c.rev * c.blades.max(1.0);
         for (h, g) in self.g.iter_mut().enumerate() {
             let f = (h + 1) as f32 * bpf;
@@ -224,6 +255,9 @@ impl Rotor {
         let nr = (c.rev / c.rev_100.max(0.1)).clamp(0.1, 1.2);
         self.chuff_bp[0].bp(120.0 + 260.0 * nr, 0.7);
         self.chuff_bp[1].bp(300.0 + 850.0 * nr, 0.6);
+        self.wop_bp[0].bp(70.0 + 110.0 * nr, 0.8);
+        self.wop_bp[1].bp(200.0 + 300.0 * nr + 250.0 * c.slap, 0.9);
+        self.wop_bp[2].bp(700.0 + 700.0 * nr + 900.0 * c.slap, 0.8);
         let dop = 1.0 + (340.0 / (340.0 - c.closing.clamp(-120.0, 120.0)) - 1.0) * (1.0 - cabin);
         // (the whoosh rises in pitch as it dies away)
         for (bq, w) in self.whoosh_bp.iter_mut().zip(self.whoosh) {
@@ -266,7 +300,7 @@ impl Rotor {
         let unb = c.unbalance.min(1.5);
         let load = 0.35 + 0.65 * c.thrust.clamp(0.0, 1.5);
         // (slap and the shocks add their own impulsive part to the thump too)
-        let thump = thump * level * load * (1.0 + 0.5 * unb * rev1) * 0.20 * (1.0 + 1.6 * c.slap.min(1.0));
+        let thump = thump * level * load * (1.0 + 0.5 * unb * rev1) * T_THUMP * (1.0 + 0.6 * c.slap.min(1.0));
         // the chop: this blade's knock and its rush of air
         let nb = c.blades.max(1.0);
         let bi = (self.ph * nb) as usize % BLADES.len();
@@ -285,7 +319,7 @@ impl Rotor {
         } else {
             0.0
         };
-        let knock = knock * amp * level * load * hard * drift * 0.62;
+        let knock = knock * amp * level * load * hard * drift * T_KNOCK;
         // (its rush comes up quickly as the blade arrives and trails off behind it)
         let puff = {
             let x = (b - off).rem_euclid(1.0);
@@ -294,17 +328,34 @@ impl Rotor {
         };
         self.wash = if c.blades > 0.5 { puff * amp * nr.min(1.0) } else { 0.0 };
         // (in forward flight the advancing blades meet the air faster, and bite harder)
-        let bite = 1.0 + 1.1 * smooth(0.66, 0.84, c.tip_mach);
+        let fast = smooth(0.66, 0.84, c.tip_mach);
+        let bite = 1.0 + 1.1 * fast;
         let air = self.chuff_bp[0].run(nz) * 1.5 + self.chuff_bp[1].run(nz) * 0.85;
-        let chuff = if c.blades > 0.5 { air * puff * amp * nr.min(1.3).powf(1.5) * (0.5 + 0.5 * load) * drift * bite * 0.62 } else { 0.0 };
+        let chuff = if c.blades > 0.5 { air * puff * amp * nr.min(1.3).powf(1.5) * (0.5 + 0.5 * load) * drift * bite * T_CHUFF } else { 0.0 };
+        // the whop: what the ear takes for a helicopter. Each blade throws a
+        // short, hard burst of air, low and mid, that snaps on as it passes
+        // (a millisecond or so) and is gone within a third of the spacing;
+        // harder with the load, in forward flight and when the blades slap.
+        let wop = if c.blades > 0.5 {
+            let x = (b - off).rem_euclid(1.0);
+            let hit = smooth(0.0, 0.03, x) * (-(x - 0.03).max(0.0) / 0.13).exp() * (1.0 - smooth(0.85, 1.0, x));
+            let n = self.wop_bp[0].run(nz) * 1.5 + self.wop_bp[1].run(nz) * 1.0 + self.wop_bp[2].run(nz) * (0.25 + 0.6 * c.slap.min(1.0) + 0.35 * fast);
+            n * hit * amp * level * (0.3 + 0.7 * load) * drift * bite * T_WOP
+        } else {
+            0.0
+        };
+        // the cabin's panels buzzing with each blade's beat
+        let pulse = (0.5 + 0.5 * c1).powi(6);
+        let buzz = self.buzz_bp.run(nz) * pulse * level * (0.4 + 0.6 * load);
         // blade slap: a crack of noise as each blade passes
         let w = 0.5 + 0.5 * c1;
         let gate = (w * w) * (w * w);
-        let gate = gate * gate * gate;
-        let slap = self.slap_bp.run(nz) * gate * c.slap * level * 7.0;
+        // (wider than the thump's peak and not so tall: it is the blades'
+        // crack that is heard, and a sharper spike only drives the limiter)
+        let slap = self.slap_bp.run(nz) * gate * c.slap * level * 4.0;
         // the advancing tip's shocks
         let hsi_k = smooth(0.80, 0.92, c.tip_mach);
-        let hsi = if hsi_k > 0.0 { (self.hsi_bp.run(nz) * 1.5 + 0.6) * gate * gate * hsi_k * level * 1.2 } else { 0.0 };
+        let hsi = if hsi_k > 0.0 { (self.hsi_bp.run(nz) * 1.5 + 0.6) * gate.powi(12) * hsi_k * level * 1.2 } else { 0.0 };
         // ---- the fan
         let mut fan = 0.0;
         if c.fan_rev > 0.05 {
@@ -402,6 +453,7 @@ impl Rotor {
         let in_plane = 1.0 - c.elev.abs().min(1.0);
         let ext = thump * (1.0 + 0.5 * below)
             + knock * (1.0 + 0.4 * below + 0.2 * ahead)
+            + wop * (1.0 + 0.5 * below + 0.2 * ahead)
             + chuff * (1.0 + 0.4 * below)
             + slap * (1.0 + 0.9 * ahead + 0.6 * below)
             + hsi * ahead * in_plane * 1.5
@@ -412,14 +464,30 @@ impl Rotor {
             + gear * 0.10
             + harm;
         // (the mix's headroom: blade slap's peaks stand well above the thump)
-        let ext = ext * 0.5;
+        let ext = ext * T_OUT;
         // ---- inside: the thump through the structure, the gearbox through the roof, the rest muffled
         let [k0, k1, k2] = self.k_in;
         self.in_lp[0] += (thump + knock - self.in_lp[0]) * k0;
-        self.in_lp[3] += (chuff - self.in_lp[3]) * k1;
+        self.in_lp[3] += (chuff + wop - self.in_lp[3]) * k1;
         self.in_lp[1] += ((turb + hiss + roar + start) - self.in_lp[1]) * k1;
         self.in_lp[2] += (rev1 * unb * level - self.in_lp[2]) * k2;
-        let int = (self.in_lp[0] * 0.80 + thump * 0.12 + knock * 0.10 + self.in_lp[3] * 0.40 + slap * 0.35 + fan * 0.12 + self.in_lp[1] * 0.45 + gear * 0.45 + harm * 1.2 + self.in_lp[2] * 0.25) * 0.6;
+        // (the blades' beat comes through loud: the whop through the roof and
+        // the panels buzzing with it; the turbines' whine and the gearbox's,
+        // just over the head, are what a turbine helicopter's cabin is loudest in)
+        let int = (self.in_lp[0] * I_THUMP
+            + thump * 0.06
+            + knock * 0.30
+            + self.in_lp[3] * I_WOP
+            + wop * 0.12
+            + buzz * I_BUZZ
+            + slap * 0.35
+            + fan * 0.15
+            + self.in_lp[1] * 0.45
+            + (turb + hiss) * I_WHINE
+            + gear * I_GEAR
+            + harm * 1.2
+            + self.in_lp[2] * 0.25)
+            * I_OUT;
         (ext, int)
     }
 }

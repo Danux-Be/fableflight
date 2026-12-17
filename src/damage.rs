@@ -326,6 +326,11 @@ impl Damage {
         ((b - a0) / (a1 - a0)).clamp(0.0, 1.0)
     }
 
+    /// A helicopter's skid on `side` (0 left, 1 right) torn off: a leg of that side gone.
+    pub fn skid_gone(&self, side: usize) -> bool {
+        self.spec.rotor.is_some() && self.spec.gear.iter().enumerate().take(MAX_GEAR).any(|(i, l)| (l.at.x > 0.0) == (side == 1) && !self.gear[i])
+    }
+
     /// What is wrong, one line each, for the HUD.
     pub fn report(&self) -> Vec<String> {
         let mut r = Vec::new();
@@ -378,8 +383,9 @@ impl Damage {
         } else if self.engine < 1.0 {
             r.push(if jet { format!("ENGINES {:.0}%", self.engine * 100.0) } else { format!("ENGINE {:.0}%  OIL LEAK", self.engine * 100.0) });
         }
+        // (a helicopter's skids are reported whole, below)
         for (g, leg) in self.gear.iter().zip(self.spec.gear) {
-            if !g {
+            if !g && self.spec.rotor.is_none() {
                 r.push(format!("{} GONE", leg.name));
             }
         }
@@ -399,7 +405,9 @@ impl Damage {
                 r.push(if rc.anti.kind == crate::aircraft::rotorcraft::AntiTorqueKind::Fenestron { "FENESTRON DESTROYED" } else { "TAIL ROTOR DESTROYED" }.into());
             }
             for (s, lr) in ["L", "R"].iter().enumerate() {
-                if self.skid[s] >= SKID_COLLAPSED {
+                if self.skid_gone(s) {
+                    r.push(format!("{lr} SKID TORN OFF"));
+                } else if self.skid[s] >= SKID_COLLAPSED {
                     r.push(format!("{lr} SKID COLLAPSED"));
                 } else if self.skid[s] > 0.01 {
                     r.push(format!("{lr} SKID SPREAD"));
@@ -448,6 +456,16 @@ impl Damage {
                 "skids" => self.skid = [v.min(SKID_COLLAPSED); 2],
                 "lskid" => self.skid[0] = v.min(SKID_COLLAPSED),
                 "rskid" => self.skid[1] = v.min(SKID_COLLAPSED),
+                // a helicopter's skid torn off (its legs gone)
+                "lskidoff" | "rskidoff" => {
+                    let right = k.trim().starts_with('r');
+                    for (i, l) in self.spec.gear.iter().enumerate().take(MAX_GEAR) {
+                        if (l.at.x > 0.0) == right {
+                            self.gear[i] = false;
+                        }
+                    }
+                    self.skid[right as usize] = SKID_COLLAPSED;
+                }
                 "engine" => self.engine = v,
                 "nosegear" => self.gear[0] = v > 0.5,
                 "lgear" => self.gear[1] = v > 0.5,

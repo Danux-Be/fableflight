@@ -321,3 +321,107 @@ fn the_drawn_fan_turns() {
     let fan = m.pieces.iter().find(|q| q.name == "fenestron fan").unwrap();
     assert!(fan.vis == crate::airframe::Vis::Always, "its blades are drawn at any speed");
 }
+
+/// Each skid tube's lowest point as it is drawn (`Plane::pose`), metres
+/// over the flat ground (the world's sea level).
+fn skid_bottoms(p: &Plane, model: &crate::airframe::Model) -> [f64; 2] {
+    let spec = &h145::SPEC;
+    let pose = p.pose(&model.pieces);
+    let cg = DVec3::new(0.0, 0.0, (p.cg() - spec.cg[0]) * spec.mac);
+    let mut low = [f64::MAX; 2];
+    for (i, pc) in model.pieces.iter().enumerate() {
+        let s = match pc.name {
+            "left skid" => 0,
+            "right skid" => 1,
+            _ => continue,
+        };
+        for v in &pc.mesh.v {
+            let b = pose[i].transform_point3(glam::Vec3::from(v.pos)).as_dvec3();
+            low[s] = low[s].min(crate::geo::pos_to_lla(p.pos + p.rot * (b - cg)).2);
+        }
+    }
+    low
+}
+
+/// Standing parked, the skids are drawn on the ground (not sunk into it,
+/// nor floating over it), the cross tubes bent a few centimetres by the
+/// weight.
+#[test]
+fn the_skids_stand_on_the_ground_and_bend_under_the_weight() {
+    let w = flat_world();
+    let model = (h145::SPEC.build)();
+    let mut p = Plane::spawn_ground(&h145::SPEC, 0.6, -2.1, 0.0, 0.0, 0.0);
+    p.hold = false;
+    p.cold_and_dark();
+    let c = Controls { throttle_set: Some(0.0), ..Default::default() };
+    run_with(&mut p, &w, 5.0, &c, |p, _| p.notes.clear());
+    let h = p.heli().unwrap();
+    let low = skid_bottoms(&p, &model);
+    eprintln!("parked: skids' undersides {:.4} / {:.4} m, cross tubes bent {:?} m, load {:.2}", low[0], low[1], h.skid_flex, h.skid_load);
+    for s in 0..2 {
+        assert!((-0.006..0.010).contains(&low[s]), "side {s}: the skid drawn {:.3} m off the ground", low[s]);
+        // (est. about 4 cm on average at 2,340 kg: `h145::skid`'s springs;
+        // the CG is near the aft cross tube, which takes most of it)
+        let [front, aft] = h.skid_flex[s];
+        assert!((0.005..0.03).contains(&front) && (0.03..0.08).contains(&aft) && (0.025..0.055).contains(&(0.5 * (front + aft))), "side {s}: bent {front:.3} / {aft:.3} m");
+    }
+    assert_eq!(p.dmg.skid, [0.0; 2]);
+}
+
+/// A hard landing's lasting sag and the ground's push are drawn as the
+/// physics has them: the spread skid still sits on the ground.
+#[test]
+fn a_spread_skid_is_drawn_where_it_sits() {
+    let w = flat_world();
+    let model = (h145::SPEC.build)();
+    for scenario in ["hard-landing", "collapse"] {
+        let mut p = near_ground(0.3, &format!("crash={scenario}"));
+        let c = Controls { throttle_set: Some(0.0), ..Default::default() };
+        run(&mut p, &w, 3.0, |p, _| p.notes.clear());
+        run_with(&mut p, &w, 3.0, &c, |p, _| p.notes.clear());
+        let low = skid_bottoms(&p, &model);
+        eprintln!("{scenario}: sag {:?}, bent {:?}, undersides {:.3} / {:.3} m", p.dmg.skid, p.heli().unwrap().skid_flex, low[0], low[1]);
+        assert!(p.on_ground);
+        for s in 0..2 {
+            assert!((-0.012..0.03).contains(&low[s]), "{scenario}, side {s}: the skid drawn {:.3} m off the ground", low[s]);
+        }
+        assert!(!p.dmg.skid_gone(0) && !p.dmg.skid_gone(1), "{scenario}: a skid torn off");
+    }
+}
+
+/// Sliding sideways onto the ground, the leading skid digs in and is torn
+/// off: it goes as debris, the cabin comes down on that side, and the
+/// physics stays finite.
+#[test]
+fn a_skid_that_digs_in_sideways_is_torn_off() {
+    let w = flat_world();
+    let mut p = near_ground(0.3, "crash=skid-tear");
+    let (mut notes, mut shed) = (Vec::new(), Vec::new());
+    let end = run(&mut p, &w, 6.0, |p, _| {
+        notes.extend(p.notes.drain(..));
+        shed.extend(p.shed.drain(..).map(|s| s.sel));
+    });
+    eprintln!("skid-tear: ended {:?} ({}), notes {notes:?}", end.is_some(), p.cause);
+    assert!(notes.iter().any(|n| n == "LEFT SKID TORN OFF (DUG IN SIDEWAYS)"), "{notes:?}");
+    assert!(p.dmg.skid_gone(0) && !p.dmg.gear[0] && !p.dmg.gear[2]);
+    // (the trailing one, its slide mostly gone, stays on)
+    assert!(!p.dmg.skid_gone(1), "{notes:?}");
+    assert!(shed.iter().any(|s| matches!(s, crate::damage::Sel::Role(crate::airframe::Role::Gear(0)))), "the skid should leave as debris");
+    assert!(p.dmg.report().iter().any(|l| l == "L SKID TORN OFF"));
+}
+
+#[test]
+fn a_stiff_tube_rests_on_the_highest_ground_under_it() {
+    use super::damage::support;
+    // level: the line is the depth
+    let lvl = support(&[(-1.0, 0.03), (0.0, 0.03), (1.0, 0.03)], [-0.9, 0.9]);
+    assert!((lvl[0] - 0.03).abs() < 1e-9 && (lvl[1] - 0.03).abs() < 1e-9, "{lvl:?}");
+    // a bump in the middle: it rests on it, level
+    let bump = support(&[(-1.0, -0.05), (0.0, 0.04), (1.0, -0.05)], [-0.9, 0.9]);
+    assert!((bump[0] - 0.04).abs() < 1e-9 && (bump[1] - 0.04).abs() < 1e-9, "{bump:?}");
+    // nose down: the front pushed up most, the line over every point
+    let pts = [(-1.2, 0.08), (-0.6, 0.05), (0.0, 0.02), (0.6, -0.01), (1.2, -0.04)];
+    let tilt = support(&pts, [-0.9, 0.9]);
+    assert!(tilt[0] > tilt[1] && (tilt[0] - 0.065).abs() < 1e-9 && (tilt[1] + 0.025).abs() < 1e-9, "{tilt:?}");
+    assert_eq!(support(&[], [-0.9, 0.9]), [0.0; 2]);
+}

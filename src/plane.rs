@@ -669,7 +669,7 @@ impl Plane {
             return Self::spawn_pad(spec, lat, lon, h, heading);
         }
         // The wheels just touching (it settles onto its oleos).
-        let sag = -spec.gear.iter().map(|l| l.at.y).fold(0.0f64, f64::min);
+        let sag = -spec.gear.iter().map(|l| l.at.y - Self::skid_r(spec, l)).fold(0.0f64, f64::min);
         let mut p = Self::spawn(spec, lat, lon, h + sag, heading, 0.0);
         let (e, n, u) = geo::enu(p.pos);
         let f = n * heading.cos() + e * heading.sin();
@@ -718,7 +718,12 @@ impl Plane {
         if let Some(rk) = self.spec.rocket() {
             return rk.stages[self.stage].z[1] - self.origin;
         }
-        -self.spec.gear.iter().map(|l| l.at.y).fold(0.0f64, f64::min)
+        -self.spec.gear.iter().map(|l| l.at.y - Self::skid_r(self.spec, l)).fold(0.0f64, f64::min)
+    }
+    /// A helicopter's leg is its skid tube's (or wheel's) centre, which
+    /// stands its radius over the ground; an aeroplane's is where it touches.
+    fn skid_r(spec: &Spec, l: &crate::aircraft::Leg) -> f64 {
+        if spec.rotor.is_some() { l.wheel_r } else { 0.0 }
     }
     /// How high above the ground its origin is as it stands on it now.
     pub fn stand_height(&self) -> f64 {

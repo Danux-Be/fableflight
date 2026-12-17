@@ -991,6 +991,63 @@ impl Plane {
     }
 }
 
+impl Plane {
+    /// The skid on `side` (0 left, 1 right; its legs `front` and `rear`) is
+    /// torn off at `at` (world): its cross tubes snap at the cabin and it
+    /// goes with their outer halves, and that side comes down on the belly.
+    pub(super) fn tear_skid(&mut self, hs: &mut HeliState, side: usize, front: usize, rear: usize, at: DVec3, why: &str) {
+        self.dmg.gear[front] = false;
+        self.dmg.gear[rear] = false;
+        self.dmg.skid[side] = SKID_COLLAPSED;
+        let sx = if side == 0 { -1.0f32 } else { 1.0 };
+        // (flung out and back, tumbling)
+        let mut req = ShedReq::new(Sel::Role(Role::Gear(front as u8)), Tear::NONE, Vec3::new(sx * 1.6, -0.4, 1.8), 3.5);
+        req.rigid = true;
+        self.shed.push(req);
+        let lr = if side == 0 { "LEFT" } else { "RIGHT" };
+        self.note(format!("{lr} SKID TORN OFF ({why})"));
+        let up = self.pos.normalize();
+        for k in 0..10 {
+            let d = DVec3::new(hs.harm.range(-1.0, 1.0), hs.harm.range(0.2, 1.0), hs.harm.range(-1.0, 1.0));
+            hs.harm.emit(at, self.vel * 0.5 + self.rot * d * 3.0 + up, if k % 2 == 0 { Fx::Sparks } else { Fx::Dirt });
+        }
+        hs.harm.sound(Noise::Tear(1.2));
+        hs.harm.sound(Noise::Clatter(0.8));
+        self.dmg.vibe += 1.5;
+    }
+}
+
+/// The lowest straight line over a stiff tube's points, `(z, depth)` (m;
+/// depth < 0 is clear of the ground), read at `at` (two body stations):
+/// how far the ground pushes the tube up there. (The line through two of
+/// them, or level through one, that no point stands above and that is
+/// lowest midway between the stations.)
+pub(super) fn support(pts: &[(f64, f64)], at: [f64; 2]) -> [f64; 2] {
+    if pts.is_empty() {
+        return [0.0; 2];
+    }
+    let mid = 0.5 * (at[0] + at[1]);
+    let over = |a: f64, b: f64| pts.iter().all(|&(z, d)| a + b * (z - mid) >= d - 1e-9);
+    let mut best: Option<(f64, f64)> = None;
+    let mut take = |a: f64, b: f64| {
+        // (of lines as low midway, the flattest: a tube balanced on one bump lies level)
+        if over(a, b) && best.is_none_or(|(ba, bb)| a < ba - 1e-9 || (a < ba + 1e-9 && b.abs() < bb.abs())) {
+            best = Some((a, b));
+        }
+    };
+    for (i, &(z0, d0)) in pts.iter().enumerate() {
+        take(d0, 0.0);
+        for &(z1, d1) in &pts[i + 1..] {
+            if (z1 - z0).abs() > 0.05 {
+                let b = (d1 - d0) / (z1 - z0);
+                take(d0 + b * (mid - z0), b);
+            }
+        }
+    }
+    let (a, b) = best.unwrap_or((pts.iter().map(|p| p.1).fold(f64::MIN, f64::max), 0.0));
+    [a + b * (at[0] - mid), a + b * (at[1] - mid)]
+}
+
 /// The cowlings' or the boom's top under body point `p`, if `p` is in it:
 /// its station z.
 fn boom_under(rc: &Rotorcraft, p: DVec3) -> Option<f64> {
@@ -1039,7 +1096,9 @@ impl Plane {
     /// where it starts: `rotor-strike` (hovering, rolled 40° right: the disc
     /// meets the ground; start 3 m up), `hard-landing` (sinking 3.6 m/s, the
     /// collective lowered: the skids spread), `collapse` (5.2 m/s: they collapse),
-    /// `tail-strike` (35° nose up, backing into the ground), `rollover`
+    /// `tail-strike` (35° nose up, backing into the ground), `skid-tear`
+    /// (sliding sideways at 8 m/s onto the ground: the leading skid digs in
+    /// and is torn off), `rollover`
     /// (rolled 12° and sliding sideways on the skids: a dynamic rollover),
     /// `overspeed` (diving at 1.3 VNE: the blades warp, then go).
     pub fn apply_damage(&mut self, spec: &str) {
@@ -1130,6 +1189,11 @@ impl Plane {
             "collapse" => {
                 self.vel = -up * 5.2;
                 self.throttle *= 0.7;
+            }
+            // (upright, the collective lowered, drifting left fast: the left skid leads)
+            "skid-tear" => {
+                self.vel = -right * 8.0 - up * 2.0;
+                self.throttle *= 0.5;
             }
             "tail-strike" => {
                 self.rot = pitch(35.0) * self.rot;
