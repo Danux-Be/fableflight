@@ -543,6 +543,12 @@ impl Game {
             if menu::big_button(ui, t!("game.end_flight"), Hint::None, false, false).clicked() {
                 *act = Some(PauseAct::Globe);
             }
+            if self.recon_live() && menu::big_button(ui, t!("recon.pause_end"), Hint::of("F9", ""), false, false).clicked() {
+                *act = Some(PauseAct::EndCase);
+            }
+            if menu::big_button(ui, t!("cases.pause"), Hint::Text(t!("cases.pause_hint")), false, false).clicked() {
+                *act = Some(PauseAct::Accidents);
+            }
             ui.add_space(14.0);
             // Quit, quieter: a plain line rather than a big button.
             let q = ui.add(egui::Button::new(RichText::new(t!("game.quit_to_desktop")).font(menu::label()).color(DIM)).frame(false));
@@ -879,6 +885,28 @@ impl Game {
                     }
                 });
             });
+        }
+        ui.add_space(8.0);
+        // Real accidents round about, from the NTSB's records.
+        tag(ui, t!("recon.near_title"));
+        let adb = accidents::Db::get();
+        let near = adb.near(la.to_degrees(), lo.to_degrees(), 25_000.0);
+        if near.is_empty() {
+            note(ui, t!("recon.near_none"));
+        }
+        for &(i, d) in near.iter().take(4) {
+            let r = &adb.recs[i as usize];
+            let [cr, cg, cb] = r.cause.colour();
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("●").color(egui::Color32::from_rgb(cr, cg, cb)));
+                let line = format!("{}  {}  {:.0} km", r.date_str(), r.aircraft().chars().take(22).collect::<String>(), d / 1000.0);
+                if ui.add(egui::Button::new(egui::RichText::new(line).font(menu::caption()).color(flightui::SOFT)).frame(false)).on_hover_text(t!("recon.near_tip", ntsb = r.ntsb, cause = r.cause.name())).clicked() {
+                    *act = Some(PauseAct::Case(i));
+                }
+            });
+        }
+        if near.len() > 4 {
+            note(ui, &i18n::plural((near.len() - 4) as u64, "recon.near_more"));
         }
         ui.add_space(8.0);
         tag(ui, t!("game.airports_around_the_world"));

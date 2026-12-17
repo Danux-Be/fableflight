@@ -160,7 +160,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } if g.mode == Mode::Menu => {
-                if g.menu.screen != menu::Screen::Fly {
+                if !g.menu.screen.globe() {
                     g.menu.press = None;
                     return;
                 }
@@ -233,7 +233,7 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
                 };
                 if g.mode == Mode::Menu {
-                    if g.menu.screen == menu::Screen::Fly {
+                    if g.menu.screen.globe() {
                         g.menu.zoom(d);
                     }
                 } else if g.cam_mode == 1 && !g.crashed && g.hot_wheel(d) {

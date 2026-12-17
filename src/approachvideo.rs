@@ -1027,7 +1027,11 @@ impl Encoder {
         let crf = q.crf().to_string();
         let mut a: Vec<String> = vec!["-c:v".into(), self.name().into()];
         match self {
-            Encoder::X264 => a.extend(["-preset", "medium", "-crf", crf.as_str(), "-tune", "film", "-profile:v", "high"].map(String::from)),
+            // Intra refresh: a keyframe every two seconds re-coded the still
+            // cockpit's shadows all at once, and they jumped at each (ten times
+            // the usual frame-to-frame change, even at CRF 8); refreshed as a
+            // sweep over the same two seconds they do not.
+            Encoder::X264 => a.extend(["-preset", "medium", "-crf", crf.as_str(), "-tune", "film", "-profile:v", "high", "-x264-params", "intra-refresh=1"].map(String::from)),
             _ => a.extend(["-b:v".to_string(), format!("{kbps}k"), "-maxrate".into(), format!("{}k", kbps * 3 / 2), "-bufsize".into(), format!("{}k", kbps * 2)]),
         }
         a.extend(["-g".to_string(), (fps * 2).to_string()]);
@@ -1383,8 +1387,53 @@ pub(crate) struct Recorder {
     faces: Vec<image::RgbaImage>,
 }
 
+/// Asks macOS not to nap the process while the video is made. Its window is
+/// hidden, so App Nap took it for idle and slowed its threads: making each
+/// 360° frame from its six views (video360.rs `equirect`) took about a
+/// second against 0.07 s on its own. (NSProcessInfo's
+/// beginActivityWithOptions:reason:, held for the life of the process.)
+#[cfg(target_os = "macos")]
+fn stay_awake() {
+    use std::ffi::{c_char, c_void, CStr};
+    #[link(name = "objc", kind = "dylib")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+    #[link(name = "Foundation", kind = "framework")]
+    unsafe extern "C" {}
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        let class = |n: &CStr| objc_getClass(n.as_ptr());
+        let sel = |n: &CStr| sel_registerName(n.as_ptr());
+        let send0: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let send_str: extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let send_act: extern "C" fn(*mut c_void, *mut c_void, u64, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let (pi_class, str_class) = (class(c"NSProcessInfo"), class(c"NSString"));
+        if pi_class.is_null() || str_class.is_null() {
+            return;
+        }
+        let info = send0(pi_class, sel(c"processInfo"));
+        let reason = send_str(str_class, sel(c"stringWithUTF8String:"), c"making a video".as_ptr());
+        // NSActivityUserInitiated | NSActivityLatencyCritical
+        const OPTS: u64 = 0x00FF_FFFF | 0xFF_0000_0000;
+        let token = send_act(info, sel(c"beginActivityWithOptions:reason:"), OPTS, reason);
+        // (kept: the activity lasts while its token does, so it is never released)
+        let retain: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = send0;
+        if !token.is_null() {
+            retain(token, sel(c"retain"));
+        }
+        log::info!("video: App Nap held off");
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn stay_awake() {}
+
 impl Recorder {
     pub fn new(opts: Opts) -> Recorder {
+        stay_awake();
         let parts = parts_dir(&opts.out);
         let cube = opts.cube();
         Recorder { gate: TileGate::new(opts.tile_timeout_s), opts, stage: Stage::Waiting, frame: 0, hold: false, grab: false, parts, sink: None, wav: None, ffmpeg: None, encoder: None, clock: Vec::new(), started: std::time::Instant::now(), last_kept: None, kept_s: 0.0, last_progress: std::time::Instant::now(), said: Vec::new(), busy_until: 0.0, voice_note: None, panel: (None, None), panel_at: (f64::NEG_INFINITY, f64::NEG_INFINITY), ended_at: None, missing: Vec::new(), look: 0.0, shot: View::Cockpit, error: None, cube, face: 0, faces: Vec::new() }
@@ -1512,6 +1561,13 @@ impl crate::Game {
     /// camera's eye stays at the pilot's.
     pub(crate) fn video_face(&self) -> Option<(crate::video360::Face, f32)> {
         self.video.as_ref()?.face_view()
+    }
+
+    /// Whether this frame of a video is a moment drawn again with simulated time
+    /// held still: a 360° video's views after the first (all six are of the
+    /// same moment), or a frame waiting for the scenery.
+    pub(crate) fn video_still(&self) -> bool {
+        self.video.as_ref().is_some_and(|v| v.stage == Stage::Rolling && (v.hold || v.face > 0))
     }
 
     /// The coach's clock now, as the coach reads it (approachcoach.rs `coach_frame`).

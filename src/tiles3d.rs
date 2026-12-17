@@ -1047,6 +1047,9 @@ pub struct Photo {
     shown: Vec<u32>,
     /// crossfade length (s, 0 = off), and when it last advanced
     fade_s: f64,
+    /// drawing a 360° video's six views (video360.rs): each is a frame here,
+    /// so a tile seen in one goes unseen for five; see `set_all_round`
+    all_round: bool,
     fade_t: f64,
     /// tiles the physics may stand on, finest first
     col: Vec<u32>,
@@ -1106,6 +1109,7 @@ impl Photo {
             draws: Vec::new(),
             drawn: Vec::new(),
             shown: Vec::new(),
+            all_round: false,
             fade_s: std::env::var("FABLE_LOD_FADE").ok().and_then(|v| v.parse().ok()).unwrap_or(FADE_S).max(0.0),
             fade_t: 0.0,
             col: Vec::new(),
@@ -1342,7 +1346,26 @@ impl Photo {
 
     /// Takes on a detail level (from the settings, any time): the zone eases
     /// to its radius, and the fetch threads to its count.
-    fn set_params(&mut self, p: Params) {
+    /// A 360° video's views (video360.rs) on or off. Each view is a frame
+    /// here, and each looks another way: a tile in one is unseen for the next
+    /// five. Counted stale after two frames, as for a screen, the tiles of the
+    /// views drawn a moment ago went out to make room for this one's, and came
+    /// back over the network for the next frame, which waited for them (over
+    /// a city, most of the time it took). So: kept while any view of the last
+    /// two frames drew them, with room for all six views' tiles at once.
+    pub fn set_all_round(&mut self, on: bool) {
+        self.all_round = on;
+    }
+
+    /// Frames a tile stays after it was last drawn, before it may go.
+    fn keep_frames(&self) -> u64 {
+        if self.all_round { 2 * 6 + 2 } else { 2 }
+    }
+
+    fn set_params(&mut self, mut p: Params) {
+        if self.all_round {
+            p.gpu_budget *= 4;
+        }
         self.params = p;
         let mut q = self.queue.0.lock();
         if q.limit != p.fetches {
@@ -1429,9 +1452,10 @@ impl Photo {
         }
         self.crossfade();
         // Collision tiles near the aircraft, finest first.
+        let keep = self.keep_frames();
         for (i, n) in self.nodes.iter().enumerate() {
             if let State::Ready(_) = n.state {
-                if n.error <= COL_ERROR && n.last_used + 2 >= self.frame && n.obb.dist(c.centre_e) < COL_DIST {
+                if n.error <= COL_ERROR && n.last_used + keep >= self.frame && n.obb.dist(c.centre_e) < COL_DIST {
                     self.col.push(i as u32);
                 }
             }
@@ -1731,7 +1755,8 @@ impl Photo {
         if self.gpu_bytes <= budget {
             return;
         }
-        let mut old: Vec<(u64, u32)> = self.nodes.iter().enumerate().filter(|(_, n)| matches!(n.state, State::Ready(_)) && n.last_used + 2 < self.frame).map(|(i, n)| (n.last_used, i as u32)).collect();
+        let keep = self.keep_frames();
+        let mut old: Vec<(u64, u32)> = self.nodes.iter().enumerate().filter(|(_, n)| matches!(n.state, State::Ready(_)) && n.last_used + keep < self.frame).map(|(i, n)| (n.last_used, i as u32)).collect();
         old.sort();
         for (_, i) in old {
             if self.gpu_bytes <= budget * 9 / 10 {

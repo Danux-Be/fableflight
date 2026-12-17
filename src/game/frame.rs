@@ -162,6 +162,7 @@ impl Game {
         if let Some(s) = self.pending_trainer.take() {
             self.start_approach(s);
         }
+        self.recon_starts();
         // Released once the ground under the wheels is there in full detail.
         if let Some((lat, lon, until)) = self.hold_spot {
             let fine = self.world.ground_zoom(lat, lon).is_some_and(|z| z >= self.world.max_zoom.min(16));
@@ -361,7 +362,7 @@ impl Game {
                 self.end_flight(false);
             }
             if self.flight.is_none() {
-                self.flight = Some(flightlog::Tracker::new(self.spec.name));
+                self.flight = Some(flightlog::Tracker::new(self.spec.name).case(self.recon_case()));
             }
             if let Some(a) = self.challenge.as_mut().filter(|a| !a.briefed && !self.menu.starting && self.airport_rx.is_none()) {
                 a.briefed = true;
@@ -685,6 +686,7 @@ impl Game {
                 self.trainer_hold(cs, ap_due);
             }
         }
+        self.recon_watch(dt);
         crate::gputime::cpu("sim.flight_physics+weapons");
         if self.r.xr_active() && !in_menu {
             let shock = std::mem::take(&mut self.vr_impact_shock);
@@ -943,7 +945,7 @@ impl Game {
             self.head_live = false;
         }
         if in_menu {
-            (cam, dir, upv) = if self.menu.screen == menu::Screen::Fly {
+            (cam, dir, upv) = if self.menu.screen.globe() {
                 self.menu.update(dt_real);
                 self.menu.camera()
             } else {
@@ -1022,7 +1024,8 @@ impl Game {
             self.orbit += dt_real * 0.1;
             let (e, n, u) = geo::enu(cr.site);
             let back = (self.cam_pos - centre).normalize_or_zero();
-            let orbit_rate = if self.r.xr_active() { 0.0 } else { 0.12 };
+            // (an accident reconstruction's crash is watched from where the camera is, not circled)
+            let orbit_rate = if self.r.xr_active() || self.recon.flight.is_some() { 0.0 } else { 0.12 };
             let mut a = self.cam_ang.unwrap_or_else(|| back.dot(n).atan2(back.dot(e))) + dt_real * orbit_rate;
             let horiz = |a: f64| e * a.cos() + n * a.sin();
             // Keep a clear view: swing round, or rise a little, to see past
@@ -1352,6 +1355,7 @@ impl Game {
         let vp_jit = Mat4::from_translation(jitter.extend(0.0)) * vp;
         let frustum = world::Frustum::new(DMat4::from_cols_array(&vp.to_cols_array().map(|v| v as f64)));
         crate::gputime::cpu("weather.lightning+rain");
+        self.world.set_all_round(face_view.is_some());
         self.world.update(&self.r, cam, &frustum);
         crate::gputime::cpu("world.stream_terrain+buildings");
         let focus_abs = if in_menu { cam } else if self.crashed { self.crash.as_ref().unwrap().site } else { self.plane.pos };
@@ -1546,7 +1550,9 @@ impl Game {
         let turn = 1 + (self.frame % 2) as usize;
         for i in 1..3 {
             let (vp, at) = self.casc_keep[i - 1];
-            if i != turn && self.casc_ok & (1 << i) != 0 && (cam - at).length() < 300.0 {
+            // (Never in a 360° video's view: the last frame was another view,
+            // and its map, fitted to that view, made shadows jump between them.)
+            if i != turn && face_view.is_none() && self.casc_ok & (1 << i) != 0 && (cam - at).length() < 300.0 {
                 casc_vp[i] = (Mat4::from_cols_array_2d(&vp) * Mat4::from_translation((cam - at).as_vec3())).to_cols_array_2d();
                 casc_skip |= 1 << i;
             } else if shadow_on {
@@ -2124,6 +2130,10 @@ impl Game {
             g.cam_delta[3] = 0.0;
             g.misc[2] = 0.0;
             g.vol_n[3] = 1.0;
+            // With no history to average it out, a dither that moves every frame
+            // (clouds, sky, the photo tiles' fades: all keyed to time.w) flickers
+            // in the video. Held still it is a fixed fine grain instead.
+            g.time[3] = 0.0;
         }
         // (a video's frame is kept once the scenery asked for above has come in)
         let grab = self.video.is_some() && self.video_grab();

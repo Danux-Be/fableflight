@@ -202,6 +202,7 @@ impl Game {
         let mut close_goto = false;
         let mut act = None;
         let mut bar: Option<flightui::Bar> = None;
+        let mut recon_act = None;
         let landing_guide = if self.minimap.landing_guidance && !self.crashed {
             self.world.airfield_near(self.plane.pos, 18_000.0).and_then(|field| {
                 let g = &field.geo;
@@ -537,7 +538,7 @@ impl Game {
                 self.wreck_t = 0.0;
             }
             self.wreck_seen = self.real;
-            if !self.crashed && self.wreck_t > 2.0 && self.mode == Mode::Fly {
+            if !self.crashed && self.wreck_t > 2.0 && self.mode == Mode::Fly && self.recon.flight.is_none() {
                 egui::Area::new(egui::Id::unique("wreck")).anchor(Align2::CENTER_CENTER, [0.0, 80.0]).show(ctx, |ui| {
                     flightui::panel(ui, flightui::glass().inner_margin(egui::Margin::symmetric(24, 16)), |ui| {
                         ui.vertical_centered(|ui| {
@@ -555,7 +556,7 @@ impl Game {
                     });
                 });
             }
-            if self.crashed && self.real - self.crash_real > 3.5 {
+            if self.crashed && self.real - self.crash_real > 3.5 && self.recon.flight.is_none() {
                 egui::Area::new(egui::Id::unique("crash")).anchor(Align2::CENTER_BOTTOM, [0.0, -70.0]).show(ctx, |ui| {
                     flightui::panel(ui, flightui::glass().inner_margin(egui::Margin::symmetric(24, 12)), |ui| {
                         if pad {
@@ -590,6 +591,8 @@ impl Game {
             if self.challenge.as_ref().is_some_and(|a| a.result.is_some()) && !self.pause_open {
                 self.challenge_card(ctx, &mut act);
             }
+            // an accident reconstruction: its site, then its debrief
+            recon_act = self.recon_ui(ctx);
             if self.show_help {
                 egui::Area::new(egui::Id::unique("help")).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
                     menu::panel().show(ui, |ui| {
@@ -659,9 +662,15 @@ impl Game {
         if let Some(b) = bar {
             self.toolbar_act(b);
         }
-        // Going anywhere else leaves the challenge.
+        if let Some(a) = recon_act {
+            self.case_act(a);
+        }
+        // Going anywhere else leaves the challenge, and the reconstruction.
         if !matches!(act, None | Some(PauseAct::Resume)) {
             self.leave_challenge();
+        }
+        if !matches!(act, None | Some(PauseAct::Resume | PauseAct::EndCase | PauseAct::Accidents | PauseAct::Case(_))) {
+            self.leave_case();
         }
         match act {
             Some(PauseAct::Resume) => self.set_pause_menu(false),
@@ -687,6 +696,16 @@ impl Game {
                 self.start_airport(i, None, appr, true);
             }
             Some(PauseAct::Globe) => self.to_globe(),
+            Some(PauseAct::Accidents) => self.accidents_from_flight(),
+            Some(PauseAct::Case(i)) => {
+                self.leave_case();
+                self.accidents_from_flight();
+                self.case_act(cases::Act::Select(i));
+            }
+            Some(PauseAct::EndCase) => {
+                self.set_pause_menu(false);
+                self.end_case(recon::Outcome::Ended);
+            }
             Some(PauseAct::Quit) => {
                 self.quit_why = "quit from the pause menu";
                 self.quit = true;

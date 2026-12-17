@@ -169,6 +169,7 @@ impl Profile {
             max_alt: e.max_alt_ft / 3.28084,
             landings: Vec::new(),
             outcome: if e.crashed { Outcome::Crashed } else if e.landings > 0 { Outcome::Landed } else { Outcome::Unfinished },
+            case: None,
         }).collect()
     }
 

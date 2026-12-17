@@ -447,7 +447,7 @@ mod tests {
     fn landings_and_flights_give_experience() {
         assert!(landing_xp(Grade::Butter) > landing_xp(Grade::Firm));
         assert_eq!(landing_xp(Grade::VeryHard), 0);
-        let f = Flight { date: 0, aircraft: "x".into(), from: None, to: None, air_time: 3600.0, distance: 200.0 * 1852.0, max_alt: 0.0, landings: Vec::new(), outcome: Outcome::Landed };
+        let f = Flight { date: 0, aircraft: "x".into(), from: None, to: None, air_time: 3600.0, distance: 200.0 * 1852.0, max_alt: 0.0, landings: Vec::new(), outcome: Outcome::Landed, case: None };
         assert_eq!(flight_xp(&f), 220);
         assert_eq!(flight_xp(&Flight { outcome: Outcome::Crashed, ..f }), 0);
     }

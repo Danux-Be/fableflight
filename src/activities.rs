@@ -16,14 +16,22 @@ pub enum Pick {
 
 /// free practice only: the career's lessons and checkrides are flown from its training page.
 /// the last, the approach trainer's start screen (approachpick.rs).
-pub const TABS: [&str; 4] = ["Tutorials", "Landing challenges", "Missions", "Approach trainer"];
+/// the last, the real accidents: the way onto the accident globe (cases.rs).
+pub const TABS: [&str; 5] = ["Tutorials", "Landing challenges", "Missions", "Approach trainer", "Real accidents"];
 
 /// the approach trainer's tab.
 pub const TRAINER_TAB: usize = 3;
 
+/// the real accidents' tab.
+pub const ACCIDENTS_TAB: usize = 4;
+
 /// a tab's name on screen.
 fn tab_name(i: usize) -> &'static str {
-    if i == TRAINER_TAB { crate::i18n::tr("trainer.tab") } else { tr_en(TABS[i]) }
+    match i {
+        TRAINER_TAB => crate::i18n::tr("trainer.tab"),
+        ACCIDENTS_TAB => crate::t!("cases.tab"),
+        _ => tr_en(TABS[i]),
+    }
 }
 
 /// one card: the title, the words, where and in what, how it went, and fly.
@@ -125,6 +133,7 @@ impl Game {
         let (x0, w) = widgets::columns(screen, 1240.0);
         let mut back = false;
         let mut pick = None;
+        let mut open_accidents = false;
         let tab = self.activity_tab.min(TABS.len() - 1);
         egui::Area::new(egui::Id::unique("activities")).fixed_pos(pos2(x0, 26.0)).constrain(false).show(ctx, |ui| {
             ui.set_width(w);
@@ -140,6 +149,12 @@ impl Game {
             let h = (screen.bottom() - ui.cursor().top() - 24.0).max(300.0);
             if tab == TRAINER_TAB {
                 self.approach_picker(ui, w, h);
+                return;
+            }
+            if tab == ACCIDENTS_TAB {
+                if self.accidents_tab(ui, w) {
+                    open_accidents = true;
+                }
                 return;
             }
             ui.allocate_ui_with_layout(vec2(w, h), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -160,6 +175,9 @@ impl Game {
         }
         if let Some(p) = pick {
             self.fly_pick(p);
+        }
+        if open_accidents {
+            self.open_accidents(menu::Screen::Activities);
         }
     }
 }

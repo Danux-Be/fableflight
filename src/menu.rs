@@ -163,6 +163,8 @@ pub enum Screen {
     Career,
     /// tutorials, checkrides, landing challenges and missions (activities.rs).
     Activities,
+    /// the accident globe: real NTSB investigations on the globe (cases.rs).
+    Accidents,
 }
 
 impl Screen {
@@ -176,8 +178,14 @@ impl Screen {
             "logbook" | "profile" | "log" | "pilot" => Screen::Logbook,
             "career" | "jobs" => Screen::Career,
             "activities" | "challenges" | "tutorials" => Screen::Activities,
+            "accidents" | "ntsb" | "cases" => Screen::Accidents,
             _ => return None,
         })
+    }
+
+    /// The screens that show the globe itself, to turn and click on.
+    pub fn globe(self) -> bool {
+        matches!(self, Screen::Fly | Screen::Accidents)
     }
 }
 
@@ -985,6 +993,7 @@ pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
         ("J", "full-size map: drag to move, wheel to zoom"),
         ("F12", "screenshot"),
         ("F9", "approach trainer: fix gates and profile on / off"),
+        ("F9", "accident reconstruction: end it for the debrief"),
         (",", "approach trainer: the plate"),
         ("F11 / Alt+Enter", "full screen / window"),
     ]),
@@ -1843,6 +1852,8 @@ mod tests {
         assert_eq!(Screen::parse("main"), Some(Screen::Main));
         assert_eq!(Screen::parse("Fly"), Some(Screen::Fly));
         assert_eq!(Screen::parse("globe"), Some(Screen::Fly));
+        assert_eq!(Screen::parse("accidents"), Some(Screen::Accidents));
+        assert!(Screen::Accidents.globe() && Screen::Fly.globe() && !Screen::Main.globe());
         assert_eq!(Screen::parse("aircraft"), Some(Screen::Aircraft));
         assert_eq!(Screen::parse("settings"), Some(Screen::Settings));
         assert_eq!(Screen::parse("nowhere"), None);
