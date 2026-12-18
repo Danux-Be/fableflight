@@ -49,6 +49,35 @@ use std::process::{Command, Stdio};
 pub const SIZES: [(u32, u32); 3] = [(1280, 720), (1920, 1080), (3840, 2160)];
 /// The frame rates offered.
 pub const RATES: [u32; 5] = [24, 25, 30, 50, 60];
+/// How much larger a 360° video draws its interface than a flat one. A viewer
+/// sees a view's 90° through a phone's narrower window, after YouTube has
+/// scaled the sphere down to 2160 or 1440 lines: at the flat size the strip's
+/// labels and the captions' second lines came out a few pixels high.
+pub const SPHERE_UI: f32 = 1.35;
+
+/// Where a direction on a 360° video's view ahead falls in its drawn square,
+/// in interface points: `right` and `up` in degrees from straight ahead, `m`
+/// and `face` as [`Recorder::sphere_layout`] gives them.
+pub fn sphere_at(m: f32, face: f32, right: f32, up: f32) -> egui::Pos2 {
+    let half = face * 0.5;
+    egui::pos2(m + half + half * right.to_radians().tan(), m + half - half * up.to_radians().tan())
+}
+
+/// The left column of a 360° video's view ahead, for the profile strip and the
+/// coach's captions under it: its top left and its width (points). Kept in the
+/// band a viewer holding a phone level sees, from 9° to about 43° left and from
+/// 22° up, clear of the runway ahead.
+pub fn sphere_column(m: f32, face: f32) -> (egui::Pos2, f32) {
+    let right = sphere_at(m, face, -9.0, 22.0);
+    let w = face * 0.38;
+    (egui::pos2(right.x - w, right.y), w)
+}
+
+/// The profile strip's height for its width (approachview.rs draws it).
+pub fn strip_height(w: f32) -> f32 {
+    (w * 0.34).clamp(116.0, 150.0)
+}
+
 /// How long the title card stays up, then fades (s of video).
 pub const TITLE_S: f64 = 6.0;
 const TITLE_FADE_S: f64 = 1.0;
@@ -302,26 +331,27 @@ impl Overlays {
         Overlays { coach: true, gates: true, profile: true, plate: false, notice: false }
     }
 
+    /// A pilot coach's: the captions, the gates and the profile strip. Not the
+    /// plate, which hid the right half of the windscreen: it is asked for by name.
+    pub fn coached() -> Overlays {
+        Overlays::training()
+    }
+
     /// The cockpit alone (the title card still opens it).
     pub fn clean() -> Overlays {
         Overlays { coach: false, gates: false, profile: false, plate: false, notice: false }
     }
 
-    /// What of these a 360° video draws: the gates alone, which are drawn into
-    /// the scene through each view's own camera and so sit where they are on
-    /// the sphere. The captions, the strip, the plate and the notice are laid
-    /// flat on a screen that a 360° video has not got: the coach stays in the
-    /// subtitles and the voice. (The title card opens it, on the view ahead.)
-    pub fn sphere(self) -> Overlays {
-        Overlays { gates: self.gates, ..Overlays::clean() }
-    }
-
-    /// `clean`, `default`, or a list of `coach`, `gates`, `profile`, `plate`, `notice`.
+    /// `clean` (or `flight`), `default`, `pilot-coach`, or a list of `coach`, `gates`, `profile`, `plate`, `notice`.
     pub fn parse(s: &str) -> Result<Overlays, String> {
         let mut o = Overlays::clean();
         for w in s.split(',').map(|w| w.trim().to_ascii_lowercase()).filter(|w| !w.is_empty()) {
             match w.as_str() {
-                "clean" | "none" => {}
+                "clean" | "none" | "flight" => {}
+                "pilot-coach" | "coached" => {
+                    let c = Overlays::coached();
+                    (o.coach, o.gates, o.profile) = (c.coach, c.gates, c.profile);
+                }
                 "default" | "training" => {
                     let t = Overlays::training();
                     (o.coach, o.gates, o.profile) = (true, t.gates, t.profile);
@@ -332,7 +362,7 @@ impl Overlays {
                 "plate" => o.plate = true,
                 "notice" => o.notice = true,
                 "all" => o = Overlays { coach: true, gates: true, profile: true, plate: true, notice: true },
-                other => return Err(format!("--video-overlays: '{other}' is not one of clean, default, coach, gates, profile, plate, notice")),
+                other => return Err(format!("--video-overlays: '{other}' is not one of clean, flight, default, pilot-coach, coach, gates, profile, plate, notice")),
             }
         }
         Ok(o)
@@ -407,13 +437,17 @@ impl Opts {
     }
 
     /// What the view asks of the rest, once all is given (`size_given`: a size was
-    /// asked for): a 360° video is 2:1 ([`sphere_size`]), its overlays only those
-    /// that sit in the scene ([`Overlays::sphere`]), and its head still, the
-    /// viewer turning their own.
+    /// asked for): a 360° video is 2:1 ([`sphere_size`]) and its head still, the
+    /// viewer turning their own. Its overlays are all drawn: the gates in the
+    /// scene through each view's own camera, so that they sit where they are on
+    /// the sphere; the captions, the strip, the plate and the notice, laid flat
+    /// on a screen, on the view ahead alone, as the title card is, panels
+    /// floating before the viewer: the strip and the captions at the left, the
+    /// plate at the right, the runway clear between them
+    /// ([`Recorder::sphere_layout`]).
     pub fn settle(&mut self, size_given: bool) -> Result<(), String> {
         if self.view == View::Sphere {
             (self.width, self.height) = sphere_size(size_given.then_some((self.width, self.height)))?;
-            self.overlays = self.overlays.sphere();
             self.head_motion = false;
         }
         Ok(())
@@ -1446,15 +1480,32 @@ impl Recorder {
         Some((crate::video360::Face::ALL[self.face.min(5)], c.fov() as f32))
     }
 
+    /// A 360° video's view being drawn, for what is laid flat over the picture:
+    /// whether it is the view ahead, the margin round its 90° (in interface
+    /// points, the drawn square's own beyond what the sphere keeps), and the
+    /// 90° itself (points). `None` for a flat video.
+    pub fn sphere_layout(&self) -> Option<(bool, f32, f32)> {
+        let c = self.cube?;
+        let ppp = self.ppp();
+        Some((self.face == 0, c.margin as f32 / ppp, c.face as f32 / ppp))
+    }
+
     /// Seconds of video so far.
     pub fn video_t(&self) -> f64 {
         self.frame as f64 * self.opts.dt()
     }
 
     /// The scale the interface is drawn at: as on a 1080-line screen whatever the
-    /// size (a 360° video's views each as one such screen).
+    /// size; a 360° video's views each as one such screen, larger by
+    /// [`SPHERE_UI`].
     pub fn ppp(&self) -> f32 {
-        self.opts.window().1 as f32 / 1080.0
+        self.opts.window().1 as f32 / 1080.0 * if self.cube.is_some() { SPHERE_UI } else { 1.0 }
+    }
+
+    /// Whether the title card is still up, fading included: nothing else is drawn
+    /// over the picture until it has gone, or the two would be read through each other.
+    pub fn titled(&self) -> bool {
+        title_alpha(self.video_t()) > 0.0
     }
 
     /// The parts folder, ffmpeg and its encoder, the sound file: before the first frame.
@@ -1974,7 +2025,24 @@ impl crate::Game {
         let t = v.video_t();
         let o = v.opts.overlays;
         let is_sphere = v.cube.is_some();
+        let titled = v.titled();
         let face = v.face;
+        // (a 360° video's flat overlays on the view ahead alone, inside what the sphere keeps of it)
+        let (flat_here, inset) = v.sphere_layout().map_or((true, 0.0), |(ahead, m, _)| (ahead, m));
+        // (where the captions go: under the strip at the top left, or in a 360°
+        // video's column; their left, their top, and the strip's width)
+        let column = |screen: egui::Rect| -> (f32, f32, f32) {
+            match v.sphere_layout() {
+                Some((_, m, face)) => {
+                    let (at, w) = sphere_column(m, face);
+                    (at.x, if o.profile { at.y + strip_height(w) + 26.0 } else { at.y }, w)
+                }
+                None => {
+                    let sw = (screen.width() * 0.32).clamp(320.0, 480.0);
+                    (14.0, if o.profile { 12.0 + strip_height(sw) + 26.0 } else { 12.0 }, sw)
+                }
+            }
+        };
         let plan = &ses.flyer.plan;
         let screen = ctx.content_rect();
         let cycle_line = match &plan.cycle {
@@ -1983,7 +2051,7 @@ impl crate::Game {
         };
         // the captions: the coach's card at the left, under the profile strip, clear of
         // the instrument panel and of the runway ahead.
-        if o.coach && v.opts.talk == Talk::Off {
+        if flat_here && o.coach && v.opts.talk == Talk::Off {
             // no voice: a standing panel in the caption's place. NOW is the coach's last
             // callout, kept up until the next; NEXT and THINK come from the flight itself
             // (`thoughts`), so that there is always something to read where the voice was.
@@ -1991,14 +2059,13 @@ impl crate::Game {
             let th = thoughts(plan, &ses.flyer.schedule, &p, crate::approachcoach::aircraft_of(&self.plane).alt_ft);
             let fresh = ses.coach.current().map(|(c, age)| (c.id, age));
             let last = ses.coach.log().last().map(|s| &s.callout);
-            let sw = (screen.width() * 0.32).clamp(320.0, 480.0);
-            let top = if o.profile { 12.0 + (sw * 0.34).clamp(116.0, 150.0) + 26.0 } else { 12.0 };
+            let (left, top, sw) = column(screen);
             let w = sw - 28.0;
             // (a line that has just changed has its label lit for a moment)
             let lit = |since: f64| if t - since < PANEL_LIT_S { menu::ACCENT } else { Color32::from_gray(150) };
             let changed = (if th.next.as_deref().map(next_subject) != v.panel.0.as_deref().map(next_subject) { t } else { v.panel_at.0 }, if th.think != v.panel.1 { t } else { v.panel_at.1 });
-            if title_alpha(t) < 1.0 && (last.is_some() || th.next.is_some() || th.think.is_some()) {
-                egui::Area::new(egui::Id::unique("video_panel")).anchor(Align2::LEFT_TOP, [14.0, top]).interactable(false).show(ctx, |ui| {
+            if !titled && (last.is_some() || th.next.is_some() || th.think.is_some()) {
+                egui::Area::new(egui::Id::unique("video_panel")).fixed_pos(egui::pos2(left, top)).fade_in(false).interactable(false).show(ctx, |ui| {
                     egui::Frame::new().fill(Color32::from_black_alpha(165)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
                         ui.set_width(w);
                         ui.spacing_mut().item_spacing.y = 3.0;
@@ -2037,14 +2104,15 @@ impl crate::Game {
                 v.panel = (th.next, th.think);
                 v.panel_at = changed;
             }
-        } else if o.coach {
-            if let Some((c, age)) = ses.coach.current() {
+        } else if flat_here && o.coach {
+            if let Some((c, age)) = ses.coach.current().filter(|_| !titled) {
                 let fade = (age / 0.3).clamp(0.0, 1.0) as f32;
-                // (the strip's own width and height: approachview.rs)
-                let sw = (screen.width() * 0.32).clamp(320.0, 480.0);
-                let top = if o.profile { 12.0 + (sw * 0.34).clamp(116.0, 150.0) + 26.0 } else { 12.0 };
+                let (left, top, sw) = column(screen);
                 let w = sw - 28.0;
-                egui::Area::new(egui::Id::unique("video_caption")).anchor(Align2::LEFT_TOP, [14.0, top]).interactable(false).show(ctx, |ui| {
+                // (a 360° video's card short, a headline and one reason: the voice
+                // and the subtitles, which follow the viewer's eye, carry the rest)
+                let reasons = if is_sphere { 1 } else { usize::MAX };
+                egui::Area::new(egui::Id::unique("video_caption")).fixed_pos(egui::pos2(left, top)).fade_in(false).interactable(false).show(ctx, |ui| {
                     ui.multiply_opacity(fade);
                     egui::Frame::new().fill(Color32::from_black_alpha(165)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
                         ui.set_width(w);
@@ -2054,7 +2122,7 @@ impl crate::Game {
                             _ => Color32::WHITE,
                         };
                         ui.add(egui::Label::new(RichText::new(c.text()).font(menu::medium(25.0)).color(col)).wrap());
-                        for line in c.why_text() {
+                        for line in c.why_text().into_iter().take(reasons) {
                             ui.add(egui::Label::new(RichText::new(line).font(menu::medium(18.0)).color(Color32::from_gray(205))).wrap());
                         }
                     });
@@ -2062,9 +2130,9 @@ impl crate::Game {
             }
         }
         // the standing line, small, bottom left.
-        if o.notice && title_alpha(t) <= 0.0 {
+        if flat_here && o.notice && !titled {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("video_notice")));
-            let at = screen.left_bottom() + egui::vec2(16.0, -12.0);
+            let at = screen.left_bottom() + egui::vec2(16.0 + inset, -12.0 - inset);
             p.text(at + egui::vec2(1.0, 1.0), Align2::LEFT_BOTTOM, &cycle_line, FontId::proportional(15.0), Color32::from_black_alpha(200));
             p.text(at, Align2::LEFT_BOTTOM, &cycle_line, FontId::proportional(15.0), Color32::from_white_alpha(215));
         }
@@ -2088,7 +2156,9 @@ impl crate::Game {
                 None => tr("trainer.generated").to_string(),
             };
             let rendered = t!("video.rendered", date = today(), version = env!("CARGO_PKG_VERSION"));
-            egui::Area::new(egui::Id::unique("video_title")).anchor(Align2::CENTER_CENTER, [0.0, -screen.height() * 0.08]).interactable(false).order(egui::Order::Foreground).fade_in(!is_sphere).show(ctx, |ui| {
+            // (a 360° video's card level with the eye: raised, its first line was above a phone's view)
+            let raise = if is_sphere { 0.0 } else { screen.height() * 0.08 };
+            egui::Area::new(egui::Id::unique("video_title")).anchor(Align2::CENTER_CENTER, [0.0, -raise]).interactable(false).order(egui::Order::Foreground).fade_in(!is_sphere).show(ctx, |ui| {
                 ui.multiply_opacity(a);
                 egui::Frame::new().fill(Color32::from_rgba_unmultiplied(8, 12, 18, 215)).corner_radius(10).inner_margin(egui::Margin::symmetric(40, 28)).show(ui, |ui| {
                     ui.set_width((screen.width() * 0.56).min(1060.0));
@@ -2316,15 +2386,20 @@ impl crate::Game {
                 });
                 menu::heading(ui, tr("video.overlays"));
                 let o = &mut pnl.overlays;
-                // (a 360 video draws only the gates, which sit in the scene: Overlays::sphere)
-                let flat = pnl.view != View::Sphere;
-                ui.add_enabled_ui(flat, |ui| menu::toggle(ui, &mut o.coach, tr("video.ov_coach")));
-                menu::toggle(ui, &mut o.gates, tr("video.ov_gates"));
-                ui.add_enabled_ui(flat, |ui| {
-                    menu::toggle(ui, &mut o.profile, tr("video.ov_profile"));
-                    menu::toggle(ui, &mut o.plate, tr("video.ov_plate"));
-                    menu::toggle(ui, &mut o.notice, tr("video.ov_notice"));
+                // (at a click: everything a pilot learning the approach wants, or the flight alone)
+                ui.horizontal(|ui| {
+                    if menu::button(ui, tr("video.ov_preset_coach")).clicked() {
+                        *o = Overlays::coached();
+                    }
+                    if menu::button(ui, tr("video.ov_preset_flight")).clicked() {
+                        *o = Overlays::clean();
+                    }
                 });
+                menu::toggle(ui, &mut o.coach, tr("video.ov_coach"));
+                menu::toggle(ui, &mut o.gates, tr("video.ov_gates"));
+                menu::toggle(ui, &mut o.profile, tr("video.ov_profile"));
+                menu::toggle(ui, &mut o.plate, tr("video.ov_plate"));
+                menu::toggle(ui, &mut o.notice, tr("video.ov_notice"));
             });
             ui.add_space(4.0);
             if job.as_ref().is_some_and(|j| j.1) {
@@ -2468,10 +2543,11 @@ mod tests {
         assert_eq!(v.cube(), Some(crate::video360::Cube { face: 1224, margin: 77, size: 1378 }));
         assert_eq!((a.size, v.window()), ((1378, 1378), (1378, 1378)));
         assert_eq!(a.start_view, Some(1));
-        // no head movement; the captions, strip, plate and notice left out; the gates kept
+        // no head movement; the overlays as asked (the flat ones drawn on the view ahead)
         assert!(!v.head_motion);
-        assert_eq!(v.overlays, Overlays { gates: true, ..Overlays::clean() });
-        assert_eq!(with(&["--video-view", "360", "--video-overlays", "coach,profile"]).unwrap().video.unwrap().overlays, Overlays::clean());
+        assert!(v.overlays.coach && v.overlays.gates && v.overlays.profile && v.overlays.plate && v.overlays.notice);
+        let o = with(&["--video-view", "360", "--video-overlays", "coach,profile,plate"]).unwrap().video.unwrap().overlays;
+        assert!(o.coach && o.profile && o.plate && !o.gates && !o.notice);
         // other sizes, 2:1 only
         let v = with(&["--video-view", "360", "--video-size", "5760x2880"]).unwrap().video.unwrap();
         assert_eq!((v.width, v.height), (5760, 2880));
@@ -2503,10 +2579,29 @@ mod tests {
         let (f, fov) = r.face_view().unwrap();
         assert_eq!(f, crate::video360::Face::Ahead);
         assert!((fov as f64 - r.cube.unwrap().fov()).abs() < 1e-6 && fov > std::f32::consts::FRAC_PI_2);
-        assert!((r.ppp() - 1378.0 / 1080.0).abs() < 1e-6);
+        assert!((r.ppp() - 1378.0 / 1080.0 * SPHERE_UI).abs() < 1e-6);
         assert!(Recorder::new(Opts::new(PathBuf::from("/tmp/y.mp4"))).face_view().is_none());
         assert_eq!(sphere_size(None), Ok(SPHERE_SIZE));
         assert!(sphere_size(Some((3840, 2160))).is_err());
+    }
+
+    #[test]
+    fn sphere_panels() {
+        // straight ahead the middle of the view; 45° its edge; up is up the picture
+        let (m, f) = (60.0, 900.0);
+        let c = sphere_at(m, f, 0.0, 0.0);
+        assert!((c.x - 510.0).abs() < 1e-3 && (c.y - 510.0).abs() < 1e-3);
+        assert!((sphere_at(m, f, 45.0, 0.0).x - (m + f)).abs() < 1e-2);
+        assert!(sphere_at(m, f, 0.0, 20.0).y < c.y);
+        // the column: left of straight ahead, inside the 90°, no higher than 22° up
+        let (at, w) = sphere_column(m, f);
+        assert!(at.x >= m && at.x + w < c.x && at.y >= sphere_at(m, f, 0.0, 22.5).y);
+        // the plate: the plan before the final approach fix, the profile and minimums from it, larger
+        use crate::approachfly::Phase;
+        let (z0, a0) = crate::plateview::video_part(Some(Phase::Inbound));
+        let (z1, a1) = crate::plateview::video_part(Some(Phase::Final));
+        assert!(z1 > z0 && a1.y > a0.y);
+        assert_eq!(crate::plateview::video_part(None), crate::plateview::video_part(Some(Phase::Inbound)));
     }
 
     #[test]
@@ -2522,6 +2617,9 @@ mod tests {
         assert_eq!(Overlays::parse(&o.arg()), Ok(o));
         assert_eq!(Overlays::clean().arg(), "clean");
         assert!(Overlays::parse("coach,hud").is_err());
+        assert_eq!(Overlays::parse("pilot-coach"), Ok(Overlays::coached()));
+        assert_eq!(Overlays::parse("flight"), Ok(Overlays::clean()));
+        assert!(!Overlays::coached().plate && Overlays::coached().coach && Overlays::coached().profile && !Overlays::coached().notice);
         assert_eq!(View::parse("Cuts"), Some(View::Cuts));
         assert_eq!(View::parse("drone"), None);
     }

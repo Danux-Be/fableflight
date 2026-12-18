@@ -281,13 +281,18 @@ impl crate::Game {
             return;
         }
         let (x, top) = (area.left(), area.top());
+        // a 360° video: the panel as given, wider than the page, and the page shown a
+        // part at a time, larger (`video_part`)
+        let part = self.video.as_ref().and_then(|v| v.sphere_layout()).is_some().then(|| video_part(self.trainer.as_ref().map(|s| s.flyer.phase())));
         let h = area.height().max(240.0);
-        let w = (h * 0.72).min(area.width()).max(280.0);
+        let w = if part.is_some() { area.width() } else { (h * 0.72).min(area.width()).max(280.0) };
         let tex = self.trainer_ui.plate.texture(ctx);
         let mut close = false;
         let mut viewer: Option<PathBuf> = None;
+        // (in a video the plate alone: no buttons nobody can press)
+        let bare = self.video.is_some();
         let pnl = &mut self.trainer_ui.plate;
-        egui::Area::new(egui::Id::unique("plate_panel")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, top)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("plate_panel")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, top)).fade_in(!bare).show(ctx, |ui| {
             crate::flightui::panel(ui, crate::flightui::glass().inner_margin(egui::Margin::same(12)), |ui| {
                 ui.set_width(w - 24.0);
                 ui.set_height(h - 24.0);
@@ -298,11 +303,13 @@ impl crate::Game {
                         _ => pnl.title.clone(),
                     };
                     ui.label(RichText::new(title).font(menu::semibold(16.0)).color(Color32::WHITE));
-                    menu::at_right(ui, "plate_close", |ui| {
-                        if menu::close_button(ui, 26.0, "").clicked() {
-                            close = true;
-                        }
-                    });
+                    if !bare {
+                        menu::at_right(ui, "plate_close", |ui| {
+                            if menu::close_button(ui, 26.0, "").clicked() {
+                                close = true;
+                            }
+                        });
+                    }
                 });
                 if let State::Ready(p) = &pnl.state {
                     for (line, warn) in plate_lines(p) {
@@ -310,15 +317,22 @@ impl crate::Game {
                     }
                 }
                 ui.add_space(6.0);
-                let foot = 40.0;
+                let foot = if bare { 0.0 } else { 40.0 };
                 let area = vec2(ui.available_width(), (ui.available_height() - foot).max(60.0));
                 let (r, resp) = ui.allocate_exact_size(area, egui::Sense::click_and_drag());
                 ui.painter().rect_filled(r, menu::R_PANEL, menu::SURFACE);
                 if let (Some(t), State::Ready(_)) = (&tex, &pnl.state) {
                     // the page fitted in the box at zoom 1, then zoomed about its centre point.
                     let [tw, th] = t.size().map(|v| v as f32);
-                    let fit = (r.width() / tw).min(r.height() / th);
-                    if resp.hovered() {
+                    let mut fit = (r.width() / tw).min(r.height() / th);
+                    if let Some((zoom, at)) = part {
+                        // the page's width across the panel, times the part's zoom,
+                        // eased there over about a second (once a frame: the view ahead)
+                        fit = r.width() / tw;
+                        pnl.zoom += (zoom - pnl.zoom) * 0.06;
+                        pnl.centre += (at - pnl.centre) * 0.06;
+                    }
+                    if resp.hovered() && part.is_none() {
                         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
                         if scroll != 0.0 {
                             pnl.zoom = (pnl.zoom * (scroll * 0.003).exp()).clamp(1.0, 6.0);
@@ -346,6 +360,9 @@ impl crate::Game {
                     };
                     let g = ui.painter().layout(text, menu::body(), TEXT, r.width() - 40.0);
                     ui.painter().galley(r.center() - g.size() * 0.5, g, TEXT);
+                }
+                if bare {
+                    return;
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -381,6 +398,20 @@ impl crate::Game {
 /// Without the rasteriser: where the plate is.
 fn t_viewer(p: &Plate) -> String {
     crate::i18n::t!("trainer.plate_external", p.path.display().to_string())
+}
+
+/// The part of a plate a 360° video shows (its zoom over the page's width, and
+/// the point of the page at the panel's middle, 0 to 1 across and down), for
+/// the phase of the approach. A whole plate is too small to read on a phone
+/// in a 360° video; an FAA plate keeps its parts in the same places, so:
+/// before the final approach fix, the briefing strip and the plan view; from
+/// it, the profile and the minimums, larger.
+pub fn video_part(phase: Option<crate::approachfly::Phase>) -> (f32, egui::Vec2) {
+    use crate::approachfly::Phase;
+    match phase {
+        None | Some(Phase::Inbound) => (1.0, egui::vec2(0.5, 0.38)),
+        Some(_) => (1.45, egui::vec2(0.42, 0.78)),
+    }
 }
 
 #[cfg(test)]
