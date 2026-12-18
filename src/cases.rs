@@ -1,8 +1,9 @@
 //! The accident globe: real NTSB investigations on the start screen's
 //! globe, with filters down the side, a timeline along the bottom, a list
 //! of what is in view, and the accident card. It is a screen of the start
-//! menu of its own (`menu::Screen::Accidents`), opened from Activities ›
-//! Real accidents, from the pause menu, or with `--menu-screen accidents`.
+//! menu of its own (`menu::Screen::Accidents`), opened from Career ›
+//! Real accidents, or with `--menu-screen accidents`; a flight's places
+//! page and a reconstruction's debrief lead back to it.
 //!
 //! What is drawn comes from the record (see accidents.rs), and the card
 //! keeps the two apart: "the record" is what the NTSB recorded and
@@ -104,7 +105,7 @@ fn n(x: usize) -> String {
 
 impl Cases {
     pub fn new() -> Self {
-        Cases { back: menu::Screen::Activities, filter: Filter::default(), more: false, card: None, hover: None, set: Vec::new(), set_key: None, counts: Counts::default(), hist: Vec::new(), hist_key: None, in_view: Vec::new(), pins: Vec::new(), bubbles: Vec::new(), drag: None, brief: None }
+        Cases { back: menu::Screen::Career, filter: Filter::default(), more: false, card: None, hover: None, set: Vec::new(), set_key: None, counts: Counts::default(), hist: Vec::new(), hist_key: None, in_view: Vec::new(), pins: Vec::new(), bubbles: Vec::new(), drag: None, brief: None }
     }
 
     /// The records the filter lets through (filtered again only when it changes).
@@ -1041,7 +1042,7 @@ impl Game {
     /// The accident globe, looking at the United States (where most of the
     /// NTSB's investigations are); Esc goes back to `back`.
     pub(crate) fn open_accidents(&mut self, back: menu::Screen) {
-        self.cases.back = if back == menu::Screen::Accidents { menu::Screen::Activities } else { back };
+        self.cases.back = if back == menu::Screen::Accidents { menu::Screen::Career } else { back };
         self.cases.card = None;
         self.menu.screen = menu::Screen::Accidents;
         self.menu.look_at(38.5, -97.0, 7.5e6);
@@ -1140,12 +1141,12 @@ impl Game {
     }
 
     /// Back to the start screen from a flight, on the accident globe (the
-    /// pause menu's "Real accidents", the debrief's "Accident globe"), with
+    /// flight panel's places, the debrief's "Accident globe"), with
     /// the card of the reconstruction just flown.
     pub(crate) fn accidents_from_flight(&mut self) {
         let case = self.recon.flight.as_ref().map(|f| f.plan.idx);
         self.to_globe();
-        self.open_accidents(menu::Screen::Fly);
+        self.open_accidents(menu::Screen::Career);
         if let Some(i) = case {
             self.case_act(Act::Select(i));
         }

@@ -649,7 +649,7 @@ impl Game {
         if !matches!(act, None | Some(PauseAct::Resume)) {
             self.leave_challenge();
         }
-        if !matches!(act, None | Some(PauseAct::Resume | PauseAct::EndCase | PauseAct::Accidents | PauseAct::Case(_))) {
+        if !matches!(act, None | Some(PauseAct::Resume | PauseAct::EndCase | PauseAct::Case(_))) {
             self.leave_case();
         }
         match act {
@@ -676,7 +676,6 @@ impl Game {
                 self.start_airport(i, None, appr, true);
             }
             Some(PauseAct::Globe) => self.to_globe(),
-            Some(PauseAct::Accidents) => self.accidents_from_flight(),
             Some(PauseAct::Case(i)) => {
                 self.leave_case();
                 self.accidents_from_flight();
