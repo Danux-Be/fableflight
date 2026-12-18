@@ -212,6 +212,16 @@ fn sea_glint(Ls: vec3f, V: vec3f, N: vec3f, Tx: vec3f, Ty: vec3f, cv: vec3f) -> 
 
 // ------------------------------------------------------------ breakers
 // cliff: how steep the coast is (0 a beach .. 1 a cliff; shore.wgsl `cliff`)
+// How surely the shore field knows the distance to land at P: 1 well inside
+// its square, fading to 0 over its last 400 m and beyond it (or with it off),
+// where `shore_at` answers "open water" for want of knowing.
+fn shore_known(P: vec3f) -> f32 {
+  if (G.shore.x < 0.5) { return 0.0; }
+  let q = G.shore_vp * vec4f(P, 1.0);
+  let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
+  let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * G.shore.w;
+  return smoothstep(0.0, 400.0, edge);
+}
 struct ShoreAt { d0: f32, d: f32, dir: vec2f, w: f32, hb: f32, cliff: f32 };
 fn shore_at(P: vec3f) -> ShoreAt {
   var o = ShoreAt(G.shore.z, G.shore.z, vec2f(0.0), 0.0, 0.0, 0.0);
@@ -607,7 +617,10 @@ fn water_post(P: vec3f, V: vec3f, dist: f32, wp: WaterPre, ssr_hit: vec4f) -> ve
     // straight line across the mouth (the Battery to Jersey City), so a
     // river colour all the way across showed as a tan band cut off square
     // there. (wp.coast: how far it is to land, up to G.shore.z.)
-    let k = 1.0 - smoothstep(30.0, 180.0, wp.coast);
+    // (where the shore field does not reach - beyond the few km round the
+    // camera, or while it is off - a river keeps its own colour throughout,
+    // rather than turning clear at the field's edge)
+    let k = mix(1.0, 1.0 - smoothstep(30.0, 180.0, wp.coast), shore_known(P));
     turb = mix(turb, 3.2, k);
     body = mix(body, vec3f(0.045, 0.048, 0.022), k);
     weedy = mix(weedy, 0.9, k);
