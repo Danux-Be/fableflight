@@ -898,16 +898,17 @@ impl App {
         let cur = self.gfx.matches();
         style::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            // (the API the game will use: the one picked in Graphics, else the one found)
+            let picked = self.cfg.backend != GraphicsBackend::Auto && !GraphicsBackend::available().is_empty();
             let (card_name, card_detail) = match &self.gpu {
-                Some(g) => (gpu::short(&g.name).to_string(), format!("{} · {}", g.kind_label(), g.backend)),
+                Some(g) => (gpu::short(&g.name).to_string(), if picked { format!("{} · {} (chosen)", g.kind_label(), self.cfg.backend.label()) } else { format!("{} · {}", g.kind_label(), g.backend) }),
                 None => ("Unknown".to_string(), "The graphics card couldn't be read".to_string()),
             };
             let screen = self.screen.map(|(w, h)| format!(" · {w} × {h}")).unwrap_or_default();
             style::list_row(ui, "Graphics card", &card_name, &format!("{card_detail}{screen}"), 0.0);
             style::rule(ui);
             let saved = if self.gfx_on_disk { "" } else { " · not saved yet, the suggestion is used" };
-            let api = if self.cfg.backend != GraphicsBackend::Auto && !GraphicsBackend::available().is_empty() { format!(" · {}", self.cfg.backend.label()) } else { String::new() };
-            let r = style::list_row(ui, "Graphics", cur.map_or("Custom", Preset::name), &format!("{:.0}% render resolution · {}{api}{saved}", self.gfx.scale * 100.0, self.gfx.upscaler.name()), 120.0);
+            let r = style::list_row(ui, "Graphics", cur.map_or("Custom", Preset::name), &format!("{:.0}% render resolution · {}{saved}", self.gfx.scale * 100.0, self.gfx.upscaler.name()), 120.0);
             let mut b = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
             if style::button(&mut b, "Change", None, Kind::Plain, vec2(0.0, 32.0)).clicked() {
                 self.page = Page::Graphics;
