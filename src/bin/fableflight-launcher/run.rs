@@ -325,12 +325,12 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let r = spawn(&exe, &[], &[], None, Some("dx12")).unwrap();
+        // (not stopping at the exit: it can come in before the stderr line is read)
         let mut log = Vec::new();
-        while let Ok(ev) = r.rx.recv_timeout(Duration::from_secs(5)) {
-            match ev {
-                Event::Log(l) => log.push(l),
-                Event::Exit(_) => break,
-                _ => {}
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !log.iter().any(|l: &String| l.starts_with("WGPU_BACKEND=")) && std::time::Instant::now() < until {
+            if let Ok(Event::Log(l)) = r.rx.recv_timeout(Duration::from_millis(100)) {
+                log.push(l);
             }
         }
         assert!(log.iter().any(|l| l == "WGPU_BACKEND=dx12"), "got log: {log:?}");
