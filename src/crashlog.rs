@@ -5,50 +5,39 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+use std::cell::Cell;
 
 static LOG: OnceLock<parking_lot::Mutex<File>> = OnceLock::new();
-// Lock-free breadcrumb of the active startup/compile stage so native crash
-// handlers (Windows SEH) and panic hooks can report it without taking a lock.
-static STAGE_PTR: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
-static STAGE_LEN: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    // The operation this thread is in (a shader pipeline's name), for the
+    // panic hook and the Windows crash handler, which both run on the thread
+    // that failed. Per thread: the pipelines are built on several threads at
+    // once, and one shared slot would name another thread's pipeline, or keep
+    // a stale name once they had all finished.
+    static STAGE: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
 
 /// Scoped breadcrumb for the current operation (e.g. a shader pipeline name).
 pub struct StageGuard {
-    prev_ptr: *mut u8,
-    prev_len: usize,
+    prev: Option<&'static str>,
 }
 
 impl StageGuard {
     pub fn new(stage: &'static str) -> Self {
-        let prev_len = STAGE_LEN.swap(0, Ordering::AcqRel);
-        let prev_ptr = STAGE_PTR.swap(stage.as_ptr() as *mut u8, Ordering::AcqRel);
-        STAGE_LEN.store(stage.len(), Ordering::Release);
-        Self { prev_ptr, prev_len }
+        Self { prev: STAGE.with(|s| s.replace(Some(stage))) }
     }
 }
 
 impl Drop for StageGuard {
     fn drop(&mut self) {
-        STAGE_LEN.store(0, Ordering::Release);
-        STAGE_PTR.store(self.prev_ptr, Ordering::Release);
-        STAGE_LEN.store(self.prev_len, Ordering::Release);
+        let _ = STAGE.try_with(|s| s.set(self.prev));
     }
 }
 
-/// Returns the active stage breadcrumb, if any.
+/// Returns this thread's active stage breadcrumb, if any.
 pub fn current_stage() -> Option<&'static str> {
-    let len = STAGE_LEN.load(Ordering::Acquire);
-    if len == 0 {
-        return None;
-    }
-    let ptr = STAGE_PTR.load(Ordering::Acquire);
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: `ptr` and `len` only ever come from `&'static str` in `StageGuard::new`.
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-    std::str::from_utf8(bytes).ok()
+    STAGE.try_with(|s| s.get()).ok().flatten()
 }
 
 /// the folder both files live in.
