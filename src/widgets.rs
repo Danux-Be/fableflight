@@ -5,6 +5,13 @@
 use crate::menu::{self, ACCENT, DIM, FAINT, TEXT};
 use egui::{pos2, vec2, Align2, Color32, Rect, Sense, Stroke};
 
+/// a big target (a tile, a card) pressed: a click, or a press that wandered
+/// further than a click may (a drag) and was let go still on it, as a
+/// native button takes it. Give it `Sense::click_and_drag()`.
+pub fn tapped(r: &egui::Response) -> bool {
+    r.clicked() || (r.drag_stopped_by(egui::PointerButton::Primary) && r.contains_pointer())
+}
+
 /// the dark backdrop of a full screen page: the scenery behind, darker to the foot, no colour of its own.
 pub fn backdrop(ctx: &egui::Context, id: &str) {
     let screen = ctx.content_rect();

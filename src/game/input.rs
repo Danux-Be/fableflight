@@ -1234,7 +1234,14 @@ impl Game {
         if padui::active() || self.r.xr_active() {
             raw.focused = true;
         }
-        let (max_click_dist, max_click_duration) = if self.r.xr_active() { (32.0, 1.4) } else { (6.0, 0.8) };
+        // A click is a press and a release on the same thing. egui's own
+        // limits (6 points of travel, 0.8 s) let a quick click that drifts a
+        // little, or a slow, deliberate one, fall through unseen: a button
+        // that "sometimes does nothing". On the desktop, a press of any length
+        // that travels up to 16 points is a click (further, it is a drag, so
+        // sliders and lists still drag); the big tiles take any press that
+        // ends on them (`widgets::tapped`).
+        let (max_click_dist, max_click_duration) = if self.r.xr_active() { (32.0, 1.4) } else { (16.0, f64::INFINITY) };
         self.egui_ctx.options_mut(|o| {
             o.input_options.max_click_dist = max_click_dist;
             o.input_options.max_click_duration = max_click_duration;

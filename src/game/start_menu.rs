@@ -356,7 +356,7 @@ impl Game {
             // Top left: back to the main menu, then the aircraft card (hangar_ui.rs).
             let mut back = false;
             egui::Area::new(egui::Id::unique("menu_back")).fixed_pos(egui::pos2(M, M)).show(ctx, |ui| {
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(132.0, 34.0), egui::Sense::click());
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(132.0, 34.0), egui::Sense::click_and_drag());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("game.menu")));
                 let lit = menu::ease(ctx, resp.id, resp.hovered() || resp.has_focus());
                 let p = ui.painter();
@@ -375,7 +375,7 @@ impl Game {
                     }
                     Hint::None => {}
                 }
-                if resp.clicked() {
+                if widgets::tapped(&resp) {
                     back = true;
                 }
                 if self.menu.pick.is_none() {
