@@ -170,6 +170,21 @@ impl Wakes {
         self.trails.retain(|tr| !tr.nodes.is_empty() || t - tr.last < 5.0);
     }
 
+    /// The stretch from the newest node of source `id`'s trail up to where
+    /// the source is now (the trail is laid only every `EVERY` s, so up to
+    /// that much of it right behind the aircraft is not in `near` yet).
+    pub fn head(&self, s: &Source, t: f64) -> Option<Seg> {
+        let tr = self.trails.iter().find(|tr| tr.id == s.id)?;
+        let n = tr.nodes.back()?;
+        let v = s.vel.length();
+        if v < 20.0 || n.mid.distance(s.pos) > 400.0 {
+            return None;
+        }
+        let right = (s.vel / v).cross(s.pos.normalize()).normalize_or_zero();
+        let core = (0.05 * n.b0).max(0.4);
+        Some(Seg { a: n.mid, b: s.pos, ra: n.right, rb: right, sep_a: n.sep, sep_b: n.b0, gamma: n.gamma(t, self.sigma), core })
+    }
+
     /// The stretches of wake within `reach` metres of `pos`, at time `t`.
     pub fn near(&self, pos: DVec3, reach: f64, t: f64) -> Vec<Seg> {
         let mut out = Vec::new();
@@ -199,6 +214,15 @@ impl Wakes {
 }
 
 impl Seg {
+    /// The two vortex lines (planet frame), older end first, right one first,
+    /// with which side each is on (+1 right, -1 left); then the circulation
+    /// (m²/s) and core radius (m) they share. For what the wake does to the
+    /// grass under it (grass.rs).
+    pub fn lines(&self) -> ([(DVec3, DVec3, f64); 2], f64, f64) {
+        let side = |k: f64| (self.a + self.ra * (k * 0.5 * self.sep_a), self.b + self.rb * (k * 0.5 * self.sep_b), k);
+        ([side(1.0), side(-1.0)], self.gamma, self.core)
+    }
+
     /// Where the right-hand vortex is, at the older end (for tests).
     #[cfg(test)]
     pub fn right_vortex(&self) -> DVec3 {

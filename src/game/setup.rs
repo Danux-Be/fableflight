@@ -327,6 +327,7 @@ impl Game {
             livewx: livewx::LiveWx::new(),
             oro: orographic::Orography::default(),
             wakes: wake::Wakes::default(),
+            grass_wake: wake::Wakes::default(),
             gclouds: globeclouds::GlobeClouds::default(),
             menu_time_set: set_time,
             menu_time_seen: (f64::NAN, f64::NAN),

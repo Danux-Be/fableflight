@@ -75,6 +75,7 @@ mod dynamic;
 mod gputime;
 mod geo;
 mod globeclouds;
+mod grass;
 mod gust;
 mod hangar;
 mod hangar_ui;
@@ -1074,6 +1075,8 @@ struct Game {
     oro: orographic::Orography,
     /// other aircraft's wake vortices (wake.rs)
     wakes: wake::Wakes,
+    /// the player's own wake, for what it does to the grass (game/grass.rs)
+    grass_wake: wake::Wakes,
     /// the real clouds on the start screen's globe
     gclouds: globeclouds::GlobeClouds,
     /// the start time has been set by hand (the menu's Time sliders, or

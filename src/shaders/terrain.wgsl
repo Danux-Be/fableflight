@@ -981,6 +981,84 @@ struct TopOut { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @locatio
   return vec4f(1.0, 0.0, in.h, 0.0);
 }
 
+// ------------------------------------------------------------ the grass map
+// What grows on the ground about the camera, seen from above (grass.rs): the
+// ground's height (above the camera's, as height_of measures it, with the
+// relief vs_tess adds close by), the photo's colour, and the kind of grass
+// and how thickly it grows (grass.wgsl reads them back for each blade).
+// Kinds as grass.rs K_*.
+const GK_LAWN = 1u;
+const GK_MEADOW = 2u;
+const GK_SCRUB = 3u;
+const GK_WET = 4u;
+const GK_WOOD = 5u;
+const GK_DRY = 6u;
+struct GMapIn { @builtin(position) clip: vec4f, @location(0) P: vec3f, @location(1) N: vec3f, @location(2) uv: vec2f, @location(3) skirt: f32 };
+struct GMapOut { @location(0) h: f32, @location(1) c: vec4f };
+@vertex fn vs_grass_map(@location(0) pos: vec3f, @location(2) nrm: vec3f, @location(3) skirt: f32, @location(4) uv: vec2f) -> GMapIn {
+  let P = pos + T.offset.xyz;
+  return GMapIn(CS.vp * vec4f(P, 1.0), P, nrm, uv, skirt);
+}
+@fragment fn fs_grass_map(in: GMapIn) -> GMapOut {
+  if (in.skirt > 0.5) { discard; }
+  var P = in.P;
+  let N = normalize(in.N);
+  let up = normalize(P - G.planet.xyz);
+  // The tessellated block's relief, as vs_tess lays it (the grass stands on what is drawn).
+  if (T.tess.z >= 1.0 && T.tess.w >= 1.0) {
+    let cell = in.uv * f32(GRID);
+    if (cell.x >= T.tess.x && cell.x < T.tess.x + T.tess.z && cell.y >= T.tess.y && cell.y < T.tess.y + T.tess.w) {
+      let d = length(P);
+      let far = T.offset.w / (2.0 * TESS_K);
+      let edge = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y)) * f32(GRID);
+      let fade = (1.0 - smoothstep(far * 0.5, far * 0.9, d)) * smoothstep(0.0, 1.0, edge);
+      if (fade > 0.0) {
+        P += N * relief(P, N, in.uv, max(d * TESS_K, T.offset.w / f32(TN))) * fade;
+      }
+    }
+  }
+  let img = textureSampleLevel(t_img, s_clamp, in.uv, 0.0).rgb;
+  var o = GMapOut(height_of(P) - G.up.w, vec4f(sqrt(clamp(img, vec3f(0.0), vec3f(1.0))), 0.0));
+  let dim = vec2f(textureDimensions(t_mask, 0));
+  let m = textureLoad(t_mask, vec2i(clamp(floor(in.uv * dim), vec2f(0.0), dim - 1.0)), 0);
+  if (m.r > 0.5) { return o; }
+  let g = ground(in.uv, wave_coord(P), img, 1.0 - dot(N, up), vec2f(0.5, 0.0), vec2f(0.0, 0.5), -normalize(P));
+  let cls = u32(round(m.b * 255.0)) & 15u;
+  let sum = img.r + img.g + img.b + 0.02;
+  let gex = (2.0 * img.g - img.r - img.b) / sum;
+  let veg = clamp(gex * 9.0 - 0.1, 0.0, 1.0) * (1.0 - smoothstep(0.35, 0.6, sum / 3.0));
+  // Town or country, by the light it gives off at night: lawns in town, meadows outside.
+  let town = smoothstep(0.12, 0.45, textureSampleLevel(t_lights, s_clamp, in.uv, 0.0).r);
+  var kind = 0u;
+  var dens = 0.0;
+  switch cls {
+    case GC_GRASS: { kind = select(GK_MEADOW, GK_LAWN, town > 0.5); dens = (0.65 + 0.35 * veg) * (1.0 - 0.8 * g.wb); }
+    case GC_PITCH: { kind = GK_LAWN; dens = 1.0 - 0.9 * g.wb; }
+    case GC_SCRUB: { kind = GK_SCRUB; dens = 0.55 + 0.45 * veg; }
+    case GC_WET: { kind = GK_WET; dens = 0.85 * (1.0 - 0.5 * g.wb); }
+    case GC_WOOD: { kind = GK_WOOD; dens = 1.0; }
+    // Dune grass, and the green in among the rocks.
+    case GC_SAND: { kind = GK_SCRUB; dens = 0.5 * veg; }
+    case GC_ROCK: { kind = GK_SCRUB; dens = 0.4 * veg; }
+    // Unmapped: grass where the photo is green; where it is the yellow-brown
+    // of grass dried out in summer (an airfield's infield, the hills of a dry
+    // country), maybe grass: grass.wgsl grows it along the runways, and thinly elsewhere.
+    case 0u: {
+      kind = select(GK_MEADOW, GK_LAWN, town > 0.4);
+      dens = smoothstep(0.15, 0.6, veg);
+      let yel = (img.r + img.g - 2.0 * img.b) / sum;
+      let brown = smoothstep(0.06, 0.16, yel) * smoothstep(-0.12, -0.04, gex) * smoothstep(0.06, 0.12, sum / 3.0) * (1.0 - smoothstep(0.4, 0.55, sum / 3.0));
+      if (dens < 0.2 && brown > 0.2) { kind = GK_DRY; dens = brown; }
+    }
+    // (Crops and paving: none. The crops are drawn on the ground.)
+    default: {}
+  }
+  dens *= 1.0 - g.rock;
+  if (dens < 0.03) { kind = 0u; }
+  o.c.a = (f32(kind) * 32.0 + round(clamp(dens, 0.0, 1.0) * 31.0)) / 255.0;
+  return o;
+}
+
 @vertex fn vs(@location(0) pos: vec3f, @location(1) depth: f32, @location(2) nrm: vec3f, @location(3) skirt: f32, @location(4) uv: vec2f) -> VOut {
   return finish(pos + T.offset.xyz, nrm, uv, depth, skirt, T.offset.w);
 }

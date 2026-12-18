@@ -102,3 +102,11 @@ struct TopOut {
   if (pool < 0.01) { discard; }
   return vec4f(0.0, 0.0, pool, in.h);
 }
+
+// Roads out of the grass map (grass.rs): no grass on the carriageway, the
+// kerbs or the pavements (the height there is left as the terrain gave it).
+struct GrassCut { @location(0) h: f32, @location(1) c: vec4f };
+@fragment fn fs_grass_cut(in: TopOut) -> GrassCut {
+  if (abs(in.q.x) > in.q.z + 0.3) { discard; }
+  return GrassCut(0.0, vec4f(0.0));
+}

@@ -19,6 +19,7 @@ mod ramp;
 mod helis;
 mod details;
 mod downwash;
+mod grass;
 mod sound;
 mod frame;
 mod start_menu;

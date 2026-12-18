@@ -1500,7 +1500,7 @@ impl Game {
         // half of its side when the cockpit's map shares it)
         let pres = if pit_on { sres * 0.5 } else { self.r.plane_shadow_res() as f32 };
         const CASC: [f32; 3] = [260.0, 1500.0, 8500.0];
-        let mut casc_vp = [[[0f32; 4]; 4]; render::CASCADES + 5];
+        let mut casc_vp = [[[0f32; 4]; 4]; render::CASC_SLOTS];
         let mut pit = [0.0f32; 4];
         {
             let right = { let r = DVec3::Z.cross(sun); if r.length_squared() < 1e-6 { DVec3::X } else { r.normalize() } };
@@ -2137,6 +2137,8 @@ impl Game {
         }
         // (a video's frame is kept once the scenery asked for above has come in)
         let grab = self.video.is_some() && self.video_grab();
+        let grass = self.grass_frame(cam, dt, in_menu);
+        crate::gputime::cpu("grass");
         let pf = self.world.photo_frame(cam);
         let photo = self.world.photo_draws(cam);
         g.photo_vp = pf.mask_vp.to_cols_array_2d();
@@ -2272,7 +2274,7 @@ impl Game {
         let rain_drops = if in_menu || (self.cam_rain < 0.002 && self.cam_blow < 0.01) { 0 } else { render::RAIN_DROPS };
         crate::gputime::cpu("shore+fields+misc");
         let nuke_u = if in_menu { nuke::NukeUniform::default() } else { self.nukes.uniform(cam) };
-        self.r.render(Frame { rain_drops, bolts, contrails: &self.contrail_draw, smoke: &self.smoke_draw, nuke: nuke_u, wake: if in_menu { None } else { self.boats.wake.frame() }, g, tiles, tess, details, photo, skins, skin_slots, fields, lights: air_lights, objs, insts, scenery, people, wires, fall, near, casc_vp, casc_skip, shore: sf.step, shore_c, shore_tiles, psim, sim_steps: dt > 0.0, fluid, ocean: self.world.water_in_view().then(|| self.world.ocean.uniform()), egui: Some(ui), shot, grab, cover, glow: glow_px, snow: snow_px, snow_tracks: snow_tr_uploads, xr_base, vr_orbs, vr_overlay, vr_globe, vr_vignette });
+        self.r.render(Frame { rain_drops, bolts, contrails: &self.contrail_draw, smoke: &self.smoke_draw, nuke: nuke_u, wake: if in_menu { None } else { self.boats.wake.frame() }, g, tiles, tess, details, photo, skins, skin_slots, fields, lights: air_lights, objs, insts, scenery, people, wires, fall, near, casc_vp, casc_skip, shore: sf.step, shore_c, shore_tiles, grass, psim, sim_steps: dt > 0.0, fluid, ocean: self.world.water_in_view().then(|| self.world.ocean.uniform()), egui: Some(ui), shot, grab, cover, glow: glow_px, snow: snow_px, snow_tracks: snow_tr_uploads, xr_base, vr_orbs, vr_overlay, vr_globe, vr_vignette });
         self.finish_mcp_shots();
         if self.video.is_some() {
             self.video_after();
