@@ -190,6 +190,19 @@ const LAYOUT: &[(&str, Chord)] = {
 /// On a rocket these do something else (and are not listed on their own).
 const ROCKET: [(&str, &str); 3] = [("ap", "autoland"), ("master_arm", "engines"), ("target_lock", "stage")];
 
+/// In a helicopter the pad's buttons for what it has no use for do what it
+/// needs (the layout's other buttons as in an aeroplane): the reversers'
+/// button (Y + X) held is the force trim release, MASTER ARM and LOCK
+/// (Y + d-pad left and right) the engine main switches down and up. The
+/// cyclic's beep trim fore and aft is the elevator trim's (Y + d-pad up and
+/// down); sideways it is on the keys (Numpad 4 and 6) or a button given to it.
+pub const HELI: [(&str, &str); 3] = [("reversers", "trim_release"), ("master_arm", "eng_down"), ("target_lock", "eng_up")];
+
+/// What a pad action stands for in a helicopter (see `HELI`).
+pub fn heli(id: &'static str) -> &'static str {
+    HELI.iter().find(|r| r.0 == id).map(|r| r.1).unwrap_or(id)
+}
+
 /// Keys left off the pad: the stick and pedals are axes on it, and Menu pauses.
 const NOT_ON_PAD: [&str; 7] = ["pitch_down", "pitch_up", "roll_left", "roll_right", "rudder_left", "rudder_right", "pause_menu"];
 
@@ -810,16 +823,32 @@ const GROUPS: &[(&[&str], &str)] = &[
 ];
 
 /// The flying rows of the gamepad controls list, as the layout is now:
-/// (buttons, what they do), translated, in lower case like the rest of the list.
-pub fn flying_rows() -> Vec<(String, String)> {
+/// (buttons, what they do), translated, in lower case like the rest of the list;
+/// in a helicopter (`heli`) what its buttons do there.
+pub fn flying_rows(heli: bool) -> Vec<(String, String)> {
     let low = |s: &str| {
         let mut c = s.chars();
         c.next().map(|f| f.to_lowercase().chain(c).collect()).unwrap_or_default()
     };
-    NOW.with(|n| rows(&n.borrow())).into_iter().map(|(k, w)| (k, low(crate::i18n::tr_en(w)))).collect()
+    NOW.with(|n| rows(&n.borrow(), heli)).into_iter().map(|(k, w)| (k, low(crate::i18n::tr_en(w)))).collect()
 }
 
-fn rows(m: &PadMap) -> Vec<(String, &'static str)> {
+/// What a helicopter has no use for, left off its list (it stands on skids).
+const NOT_HELI: [&str; 9] = ["brakes", "parking_brake", "flaps_up", "flaps_down", "gear", "boost", "speedbrake", "canopy", "fire_missile"];
+
+/// The helicopter's own names for what the layout's groups and axes do.
+fn heli_name(what: &'static str) -> &'static str {
+    match what {
+        "pitch and roll" => "cyclic: pitch and roll",
+        "throttle up / down (hold)" => "collective up / down (hold)",
+        "trim nose down / up" => "beep trim nose down / up",
+        "master arm, lock a target" => "engine main switches down / up",
+        w => w,
+    }
+}
+
+fn rows(m: &PadMap, in_heli: bool) -> Vec<(String, &'static str)> {
+    let group = |what| if in_heli { heli_name(what) } else { what };
     let mut rows = Vec::new();
     // The sticks: one row for a stick that does both of a pair.
     let mut done = Vec::new();
@@ -827,18 +856,22 @@ fn rows(m: &PadMap) -> Vec<(String, &'static str)> {
         let s = pair.map(|a| m.axis(a).map(|s| s.stick));
         let one = if stick == "LS" { [Some(Stick::LY), Some(Stick::LX)] } else { [Some(Stick::RX), Some(Stick::RY)] };
         if s == one {
-            rows.push((stick.to_string(), what));
+            rows.push((stick.to_string(), group(what)));
             done.extend(pair);
         }
     }
     for a in PadAxis::ALL.into_iter().filter(|a| !done.contains(a)) {
         if let Some(s) = m.axis(a) {
-            rows.push((s.stick.spec(), a.label()));
+            rows.push((s.stick.spec(), match a {
+                PadAxis::Rudder if in_heli => "pedals: yaw left / right",
+                PadAxis::Throttle if in_heli => "collective up / down",
+                _ => a.label(),
+            }));
         }
     }
     let mut done: Vec<&str> = Vec::new();
     for (id, c) in m.bound() {
-        if done.contains(&id) {
+        if done.contains(&id) || (in_heli && NOT_HELI.contains(&id)) {
             continue;
         }
         if let Some((ids, what)) = GROUPS.iter().find(|g| g.0.contains(&id)) {
@@ -846,13 +879,19 @@ fn rows(m: &PadMap) -> Vec<(String, &'static str)> {
             if cs.iter().all(|x| x.is_some_and(|x| x.y == c.y && x != Y_ALONE)) {
                 let names: Vec<&str> = cs.iter().flatten().map(|x| x.btn.name()).collect();
                 let joined = if names == ["Up", "Down", "Left", "Right"] { "Dpad".to_string() } else { names.join(" / ") };
-                rows.push((if c.y { format!("Y + {joined}") } else { joined }, *what));
+                rows.push((if c.y { format!("Y + {joined}") } else { joined }, group(*what)));
                 done.extend(ids.iter());
                 continue;
             }
         }
         let spec = if c == Y_ALONE { crate::i18n::t!("gamepad.y_let_go").to_string() } else { c.spec() };
-        rows.push((spec, label(id)));
+        let what = match id {
+            "throttle_up" if in_heli => "collective up (hold)",
+            "throttle_down" if in_heli => "collective down (hold)",
+            "reversers" if in_heli => "force trim release (hold)",
+            _ => label(if in_heli { self::heli(id) } else { id }),
+        };
+        rows.push((spec, what));
     }
     rows.push(("A".into(), "fly again after a crash"));
     rows
@@ -888,10 +927,20 @@ mod tests {
         assert_eq!(does("ap", true), Some(Does::Key(KeyCode::Digit2)));
         assert_eq!(does("ap", false), Some(Does::Key(KeyCode::F5)));
         // The controls list keeps its pairs together.
-        let r = rows(&m);
+        let r = rows(&m, false);
         assert_eq!(r[0], ("LS".to_string(), "pitch and roll"));
         assert!(r.contains(&("A / B".to_string(), "throttle up / down (hold)")));
         assert!(r.contains(&("Y + Up / Down".to_string(), "trim nose down / up")));
+        // In a helicopter: its own names, the buttons that change, and nothing it has no use for.
+        let h = rows(&m, true);
+        assert_eq!(h[0], ("LS".to_string(), "cyclic: pitch and roll"));
+        assert!(h.contains(&("A / B".to_string(), "collective up / down (hold)")));
+        assert!(h.contains(&("Y + X".to_string(), "force trim release (hold)")));
+        assert!(h.contains(&("Y + Left / Right".to_string(), "engine main switches down / up")));
+        for id in NOT_HELI {
+            assert!(crate::bind::ACTIONS.iter().any(|a| a.id == id) || actions().iter().any(|a| a.0 == id), "{id}");
+            assert!(!h.iter().any(|r| r.1 == label(id)), "{id}");
+        }
         // the d-pad: three quick views, and down held to talk to atc.
         assert_eq!(m.chord("atc_talk"), Some(b(Down)));
         assert!(r.iter().any(|x| x.0 == "Down") && r.iter().any(|x| x.0 == "Up") && !r.iter().any(|x| x.0 == "Dpad"));

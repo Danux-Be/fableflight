@@ -72,7 +72,12 @@ fn aircraft_meet_the_basic_standard() {
             fail(format!("only {} materials: paint, glass, metal and rubber at least", mats.len()));
         }
         let crew = crewed(spec, &model.pieces);
-        if crew {
+        if let Some(rc) = spec.rotor {
+            // a helicopter's width is its main rotor's disc
+            if (half.x as f64 - rc.main.radius).abs() > 0.1 * rc.main.radius {
+                fail(format!("model is {:.2} m wide each side but the main rotor's radius is {:.2} m", half.x, rc.main.radius));
+            }
+        } else if crew {
             // the wings reach the tip station the flight model uses
             if (half.x - spec.span).abs() > 0.15 * spec.span.max(1.0) {
                 fail(format!("model is {:.2} m wide each side but the wing tip station is {:.2} m", half.x, spec.span));

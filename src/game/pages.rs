@@ -697,7 +697,11 @@ impl Game {
         let starting = p.starter_on || (p.prop_rate > 5.0 && !p.spec.is_jet() && p.ignition);
         // the engine, with its start or shut down button at the right.
         let (state, col) = if p.running { (t!("game.running_2"), white) } else if starting { (t!("game.starting_2"), AMBER) } else { (t!("game.off_3"), SOFT) };
-        let detail = if let Some((_, lit, n)) = p.engines() {
+        let detail = if let (Some(h), Some(rc)) = (p.heli(), p.spec.rotor) {
+            // (A helicopter: NR, each engine's torque, and the collective lever.)
+            let tq: Vec<String> = h.engines.iter().map(|e| format!("{:.0}", e.tq)).collect();
+            format!("NR {:.0}%  ·  TQ {}%  ·  {} {:.0}%", h.nr(rc) * 100.0, tq.join("/"), t!("game.collective"), p.throttle * 100.0)
+        } else if let Some((_, lit, n)) = p.engines() {
             t!("game.of_lit_0", lit, n, p.throttle * 100.0)
         } else if p.spec.motor().is_some() {
             // (A rocket motor: its turbopump, and the chamber's pressure as a share of full.)
@@ -737,10 +741,16 @@ impl Game {
         // how it is set up, in two columns.
         let mut set: Vec<(&str, String, Color32)> = Vec::new();
         let gear = if p.gear >= 1.0 { t!("game.down_3") } else if p.gear <= 0.0 { t!("game.up_2") } else { t!("game.moving_2") };
-        set.push((t!("game.gear"), gear.into(), if p.gear > 0.0 && p.gear < 1.0 { AMBER } else { white }));
-        match &p.spec.lever {
-            Some(l) => set.push((l.label(), l.notch(p.flap_set).to_string(), white)),
-            None => set.push((t!("game.flaps"), format!("{:.0}°", p.flap_notch_deg()), white)),
+        if let Some(h) = p.heli() {
+            // (A helicopter: skids, no flaps; its AFCS and rotor brake instead.)
+            set.push(("AFCS", if h.afcs.sas { "SAS ATT".into() } else { "OFF".into() }, if h.afcs.sas { white } else { AMBER }));
+            set.push((t!("action.rotor_brake"), if h.rotor_brake { t!("game.set").into() } else { t!("game.off_5").into() }, if h.rotor_brake { AMBER } else { white }));
+        } else {
+            set.push((t!("game.gear"), gear.into(), if p.gear > 0.0 && p.gear < 1.0 { AMBER } else { white }));
+            match &p.spec.lever {
+                Some(l) => set.push((l.label(), l.notch(p.flap_set).to_string(), white)),
+                None => set.push((t!("game.flaps"), format!("{:.0}°", p.flap_notch_deg()), white)),
+            }
         }
         if p.spec.spoiler_cd > 0.0 {
             let sb = if p.spoilers > 0.6 { t!("game.ground") } else if p.speedbrake > 0.0 { t!("game.out_2") } else { t!("game.in") };

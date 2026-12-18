@@ -31,6 +31,8 @@ use std::time::{Duration, Instant};
 
 mod music;
 pub(crate) mod radio;
+pub(crate) mod rotor;
+pub use rotor::Heli;
 
 /// The cockpit warnings that are sounding.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -53,6 +55,9 @@ pub struct Warn {
     pub seeker: f32,
     /// the autopilot has just let go: its disconnect tone
     pub ap_off: bool,
+    /// a helicopter's rotor speed: low (a warbling horn) or high (a steady tone)
+    pub nr_low: bool,
+    pub nr_high: bool,
 }
 
 /// What the sound is made from, set once a frame.
@@ -124,6 +129,8 @@ pub struct Params {
     /// 0 not at all (flying), 1 by `DUCK_DB` (a video's narration)
     pub duck: f32,
     pub warn: Warn,
+    /// a helicopter (see `rotor`): its sound replaces the engine's
+    pub heli: Heli,
 }
 
 impl Params {
@@ -157,6 +164,16 @@ pub enum Event {
     Missile(f32),
     /// a nuclear shockwave reaching the listener (`dist` m, `yield_kt`, stereo `pan`)
     Nuke { dist: f32, yield_kt: f32, pan: f32 },
+    /// a rotor blade striking something (~0.2 .. 2): a crack and a thud
+    BladeStrike(f32),
+    /// composite (glass and carbon fibre) shattering into splinters
+    Shatter(f32),
+    /// metal tearing: a tail boom, a mast, a gearbox's mounts
+    Tear(f32),
+    /// pieces raining down and skittering about
+    Clatter(f32),
+    /// the crew alerting system: a new warning (true: the triple chime) or caution (a single one)
+    Chime(bool),
 }
 
 #[derive(Default)]
@@ -385,6 +402,8 @@ enum Bus {
     Struct,
     /// the aircraft's outside noises: full outside, dulled inside
     Mid,
+    /// the cockpit's own tones (the crew alerting chimes): as the warnings
+    Alarm,
 }
 
 /// A one-shot sound: a gliding tone, gliding filtered noise, and pulses
@@ -1212,12 +1231,14 @@ struct Alarms {
     seek_env: f32,
     ap_ph: f32,
     ap_env: f32,
+    nr_ph: f32,
+    nr_env: f32,
     env_k: f32,
 }
 
 impl Alarms {
     fn new() -> Self {
-        Self { t: 0.0, beep_ph: 0.0, beep_f: 1000.0, beep_env: 0.0, horn_ph: 0.0, horn_env: 0.0, vib: 0.0, clack_ph: 0.0, clack: [Bq::new(Bq::ring, 2400.0, 22.0), Bq::new(Bq::ring, 950.0, 14.0)], gear_ph: 0.0, gear_env: 0.0, seek_ph: 0.0, seek_env: 0.0, ap_ph: 0.0, ap_env: 0.0, env_k: kf(80.0) }
+        Self { t: 0.0, beep_ph: 0.0, beep_f: 1000.0, beep_env: 0.0, horn_ph: 0.0, horn_env: 0.0, vib: 0.0, clack_ph: 0.0, clack: [Bq::new(Bq::ring, 2400.0, 22.0), Bq::new(Bq::ring, 950.0, 14.0)], gear_ph: 0.0, gear_env: 0.0, seek_ph: 0.0, seek_env: 0.0, ap_ph: 0.0, ap_env: 0.0, nr_ph: 0.0, nr_env: 0.0, env_k: kf(80.0) }
     }
     fn sample(&mut self, w: &Warn) -> f32 {
         self.t = (self.t + DT) % 240.0;
@@ -1279,6 +1300,17 @@ impl Alarms {
             self.ap_ph = (self.ap_ph + f * DT).fract();
             let x = TAU * self.ap_ph;
             out += (x.sin() + 0.25 * (2.0 * x).sin()) * self.ap_env * 0.28;
+        }
+        // A helicopter's rotor speed: low, a horn warbling between two notes
+        // (the low rotor horn); high, a steady higher tone. (Generic: the
+        // H145's Helionix speaks and gongs; its recordings are not used.)
+        let nr_on = w.nr_low || w.nr_high;
+        self.nr_env += (nr_on as u8 as f32 - self.nr_env) * self.env_k;
+        if self.nr_env > 1e-4 {
+            let f = if w.nr_low { if (t * 4.0).fract() < 0.5 { 600.0 } else { 820.0 } } else { 1500.0 };
+            self.nr_ph = (self.nr_ph + f * DT).fract();
+            let x = TAU * self.nr_ph;
+            out += (x.sin() + 0.4 * (3.0 * x).sin() + 0.2 * (5.0 * x).sin()) * self.nr_env * 0.3;
         }
         // Missile seeker: a low growl that gate-flickers while searching and
         // turns into a steady higher note once the target is locked.
@@ -1668,6 +1700,7 @@ struct Synth {
     eng: Engine,
     jet: Jet,
     tprop: Turboprop,
+    rotor: rotor::Rotor,
     fighter: Fighter,
     rocket: Rocket,
     wind: Wind,
@@ -1706,6 +1739,7 @@ impl Synth {
             eng: Engine::new(),
             jet: Jet::new(),
             tprop: Turboprop::new(),
+            rotor: rotor::Rotor::new(),
             fighter: Fighter::new(),
             rocket: Rocket::new(),
             wind: Wind::new(),
@@ -1804,6 +1838,53 @@ impl Synth {
                 }
                 self.world.nukes.push(NukeBlast::new(dist, yield_kt, pan));
             }
+            Event::BladeStrike(s) => {
+                // A whip-crack of the blade hitting, the thud through the hub, the spray of what it hit.
+                // (as loud as anything an aircraft does: over a rotor at full power)
+                let s = s.clamp(0.2, 2.0) * 3.0;
+                let pn = r.range(-0.5, 0.5);
+                let crack = Voice::new(0.35, pn, Bus::Mid).strike(1.2 * s).noise(3200.0, 900.0, 0.7, 2.2 * s, 0.05).tone(70.0, 32.0, 0.9 * s, 0.14);
+                let thud = Voice::new(0.5, -pn * 0.5, Bus::Struct).tone(r.range(45.0, 60.0), 30.0, 0.8 * s, 0.12).pulses(90.0, 20.0, true, 0.6 * s);
+                self.push(crack);
+                self.push(thud);
+            }
+            Event::Shatter(s) => {
+                // Glass and carbon fibre: a burst of dry snaps and fizz, high and splintery.
+                let s = s.clamp(0.2, 2.0) * 3.0;
+                let pn = r.range(-0.6, 0.6);
+                let f = [r.range(2600.0, 3600.0), r.range(5200.0, 7000.0)];
+                let v = Voice::new(0.7, pn, Bus::Mid).pulses(900.0, 120.0, true, 0.9 * s).res(f, [9.0, 11.0], [0.25, 0.15]).noise(6500.0, 3200.0, 0.8, 1.1 * s, 0.18);
+                self.push(v);
+            }
+            Event::Tear(s) => {
+                // Metal tearing: a rasping, falling shriek over a groan.
+                let s = s.clamp(0.2, 2.0) * 2.5;
+                let pn = r.range(-0.4, 0.4);
+                let f0 = r.range(160.0, 260.0);
+                let v = Voice::new(1.1, pn, Bus::Mid).pulses(f0, f0 * 0.35, false, 0.9 * s).res([r.range(700.0, 1100.0), r.range(1800.0, 2600.0)], [14.0, 18.0], [0.3, 0.18]).noise(1800.0, 500.0, 1.2, 0.9 * s, 0.4).tone(58.0, 34.0, 0.6 * s, 0.3);
+                self.push(v);
+            }
+            Event::Clatter(s) => {
+                // Bits coming down: a handful of clacks spread over a second or two.
+                let n = (3.0 + 4.0 * s.clamp(0.2, 2.0)) as usize;
+                // (over a rotor that is still turning, loud: it has to carry over it)
+                let s = s.clamp(0.2, 2.0) * 4.0;
+                for _ in 0..n {
+                    let r = &mut self.rng;
+                    let f = [r.range(900.0, 2200.0), r.range(2500.0, 4800.0)];
+                    let v = Voice::new(0.18, r.range(-0.8, 0.8), Bus::Mid).delay(r.range(0.1, 1.8) * s.sqrt()).strike(r.range(0.6, 1.5) * s).res(f, [16.0, 20.0], [0.3, 0.18]).noise(3000.0, 2000.0, 1.0, 0.8 * s, 0.03);
+                    self.push(v);
+                }
+            }
+            Event::Chime(warning) => {
+                // The crew alerting system: three gongs for a warning, one chime for a caution.
+                let n = if warning { 3 } else { 1 };
+                for k in 0..n {
+                    let (f, g) = if warning { (562.0, 1.0) } else { (1046.5, 0.8) };
+                    let v = Voice::new(0.9, 0.0, Bus::Alarm).delay(k as f32 * 0.32).tone(f, f, g, 0.35).strike(0.3 * g).res([f * 2.76, f * 5.4], [60.0, 80.0], [0.2, 0.08]);
+                    self.push(v);
+                }
+            }
         }
     }
 
@@ -1871,6 +1952,8 @@ impl Synth {
         (p.rocket, p.air) = (t.rocket, t.air);
         p.health = if t.health <= 0.0 { 0.0 } else { p.health };
         p.warn = t.warn;
+        // (the rotor smooths its own state from `self.t.heli`; this only says whether there is one)
+        p.heli = t.heli;
         if p.live < 0.01 {
             p.warn = Warn::default();
         }
@@ -1879,6 +1962,7 @@ impl Synth {
         self.eng.control(&p);
         self.jet.control(&p);
         self.tprop.control(&p);
+        self.rotor.control(&self.t.heli, p.cabin);
         self.fighter.control(&p, self.t.burner > 0.5);
         self.rocket.control(&p);
         self.wind.control(&p);
@@ -1925,7 +2009,9 @@ impl Iterator for Synth {
         let jet = p.jet > 0.5;
         let fighter = p.fighter > 0.5;
         let tp = p.turboprop > 0.5;
-        let (ex, prop, mech) = if p.live > 0.001 && p.rpm > 1.0 {
+        let heli = p.heli.on;
+        let (hx, hi) = if heli && p.live > 0.001 { self.rotor.sample(p.cabin, rng) } else { (0.0, 0.0) };
+        let (ex, prop, mech) = if p.live > 0.001 && p.rpm > 1.0 && !heli {
             if fighter {
                 // The recordings carry the roar: of the synthesised engine only the fan's tones are wanted.
                 // (A turbojet has no fan to sing: less of them still.)
@@ -1946,15 +2032,28 @@ impl Iterator for Synth {
         // (A rocket is heard from far further off than the chase camera sits.)
         let (rx, rc) = if self.rocket.lvl > 1e-4 || self.rocket.thump > 1e-3 { self.rocket.sample(&p, rng) } else { ([0.0; 2], 0.0) };
         let rg = (150.0 / (p.dist + 60.0)).min(1.5);
-        let w = self.wind.sample(&p, rng);
+        let mut w = self.wind.sample(&p, rng);
+        if heli {
+            // A helicopter's airstream is heard through its rotor: the wake
+            // beats on the cabin and chops the rush, which is also less than
+            // an aeroplane's at the same speed next to the rotor (est.: left
+            // steady and as loud, it drowned the blades in cruise). Past VNE
+            // it comes up again as the warning it is.
+            let over = smooth(p.vne_or(), p.vne_or() + 12.0, p.airspeed);
+            let k = 0.30 + 0.35 * over + 0.55 * self.rotor.wash;
+            w = w.map(|x| x * k);
+        }
         let b = self.body.sample(&p, rng);
         let (mut sl, mut sr, mut ml, mut mr) = (b[0], b[1], b[2], b[3]);
         let mut i = 0;
+        let mut chimes = 0.0;
         while i < self.voices.len() {
             let v = &mut self.voices[i];
             let y = v.sample(rng);
             let (l, r) = pan(y, v.pan);
-            if v.bus == Bus::Struct {
+            if v.bus == Bus::Alarm {
+                chimes += y;
+            } else if v.bus == Bus::Struct {
                 sl += l;
                 sr += r;
             } else {
@@ -1975,8 +2074,10 @@ impl Iterator for Synth {
         let wg = dg.sqrt().min(1.0);
         // (Four turboprops: the propellers' drone carries well, the turbines less than a turbofan's roar.)
         let eng = (ex + prop * 1.1 + mech * 0.6) * if tp { 2.6 } else if jet { 3.2 } else { 1.0 };
-        let mut el = (eng + fx[0] + ml + sl * 0.3) * dg + w[0] * wg + rx[0] * rg;
-        let mut er = (eng + fx[1] + mr + sr * 0.3) * dg + w[1] * wg + rx[1] * rg;
+        // (A helicopter's rotor: its thump carries further than the rest.)
+        let hg = dg * (1.0 + 0.35 * (1.0 - dg).max(0.0));
+        let mut el = (eng + fx[0] + ml + sl * 0.3) * dg + hx * hg + w[0] * wg + rx[0] * rg;
+        let mut er = (eng + fx[1] + mr + sr * 0.3) * dg + hx * hg + w[1] * wg + rx[1] * rg;
         let k = c.abs_k;
         c.abs[0] += (el - c.abs[0]) * k;
         c.abs[1] += (c.abs[0] - c.abs[1]) * k;
@@ -1998,8 +2099,8 @@ impl Iterator for Synth {
             let ie = c.eng_boom.run(ie) * 0.75 + ex * 0.03;
             c.mid_lp[0] += (ml - c.mid_lp[0]) * c.mid_k;
             c.mid_lp[1] += (mr - c.mid_lp[1]) * c.mid_k;
-            il = ie + w[2] + c.mid_lp[0] * 0.8 + sl + fc[0] + rc;
-            ir = ie + w[3] + c.mid_lp[1] * 0.8 + sr + fc[1] + rc;
+            il = ie + hi + w[2] + c.mid_lp[0] * 0.8 + sl + fc[0] + rc;
+            ir = ie + hi + w[3] + c.mid_lp[1] * 0.8 + sr + fc[1] + rc;
             let m = (il + ir) * 0.5;
             c.buf[c.pos] = m;
             for (d, g, side) in TAPS {
@@ -2036,7 +2137,7 @@ impl Iterator for Synth {
         self.duck += (under - self.duck) * if under < self.duck { self.duck_k[0] } else { self.duck_k[1] };
         l *= self.duck;
         r *= self.duck;
-        let alarm = self.alarms.sample(&p.warn) * (0.55 + 0.45 * x) * 0.32;
+        let alarm = (self.alarms.sample(&p.warn) + chimes) * (0.55 + 0.45 * x) * 0.32;
         l += alarm;
         r += alarm;
         // The radio: in the headset, both ears, the same inside and out; held while paused.
@@ -2055,7 +2156,7 @@ impl Iterator for Synth {
         }
 
         #[cfg(test)]
-        for (m, v) in self.meter.iter_mut().zip([ex, prop, mech, w[0], w[2], sl, ml, il - w[2] - sl, alarm, l]) {
+        for (m, v) in self.meter.iter_mut().zip([ex + hx, prop, mech + hi, w[0], w[2], sl, ml, il - w[2] - sl, alarm, l]) {
             *m += (v * v) as f64;
         }
         // The menu music, at its own volume.
@@ -2330,6 +2431,260 @@ mod tests {
         assert!(bright(&deck) < bright(&full) * 0.8 && band(&deck, 68.0) > f1, "the flight deck is not muffled to the drone");
     }
 
+    /// The H145 hovering (as game/sound.rs sends it), the camera `dist` m off, below the disc and to the side.
+    fn h145(cabin: f32) -> Params {
+        let rc = &crate::aircraft::h145::flight::ROTOR;
+        let rev = (rc.main.omega() / std::f64::consts::TAU) as f32;
+        let heli = Heli {
+            on: true,
+            rev,
+            blades: rc.main.blades as f32,
+            thrust: 1.0,
+            slap: 0.0,
+            tip_mach: 0.65,
+            fan_rev: rev * rc.anti.gearing as f32,
+            fan_blades: rc.anti.blades as f32,
+            fan_load: 0.5,
+            fenestron: true,
+            ng: [0.95; 2],
+            lit: [true; 2],
+            starter: [false; 2],
+            eng_power: [0.75; 2],
+            ng_hz: (rc.power.ng_rpm / 60.0) as f32,
+            rev_100: rev,
+            torque: 0.75,
+            unbalance: 0.0,
+            grind: 0.0,
+            elev: -0.3,
+            front: 0.2,
+            closing: 0.0,
+        };
+        Params { rpm: 0.0, power: 0.75, airspeed: 0.0, dist: 30.0, cabin, heli, ..flying() }
+    }
+    /// The strongest frequency between `lo` and `hi` Hz (0.1 Hz steps), by a DFT of the left channel.
+    fn peak(x: &[[f32; 2]], lo: f32, hi: f32) -> f32 {
+        let n = x.len();
+        let mut best = (0.0, lo);
+        let mut f = lo;
+        while f <= hi {
+            let w = TAU * f / RATE as f32;
+            let (mut re, mut im) = (0.0f64, 0.0f64);
+            // (Goertzel would do; a plain DFT with a Hann window is clearer)
+            for (k, s) in x.iter().enumerate() {
+                let h = 0.5 - 0.5 * (TAU * k as f32 / n as f32).cos();
+                let (sn, cs) = (w * k as f32).sin_cos();
+                re += (s[0] * h * cs) as f64;
+                im += (s[0] * h * sn) as f64;
+            }
+            let m = re * re + im * im;
+            if m > best.0 {
+                best = (m, f);
+            }
+            f += 0.1;
+        }
+        best.1
+    }
+    /// The biggest step between neighbouring samples, over the RMS.
+    fn jumps(x: &[[f32; 2]]) -> f32 {
+        x.windows(2).map(|w| (w[1][0] - w[0][0]).abs().max((w[1][1] - w[0][1]).abs())).fold(0.0, f32::max)
+    }
+    /// Render a sequence of states, each held for its seconds (changes reach the synth as in the game, once a frame).
+    fn render_seq(steps: &[(Params, f32)]) -> Vec<[f32; 2]> {
+        let shared = Arc::new(Shared::default());
+        *shared.params.lock() = steps[0].0;
+        let mut s = Synth::new(shared.clone());
+        s.p = steps[0].0;
+        for _ in 0..RATE {
+            s.next();
+        }
+        let mut out = Vec::new();
+        for (p, secs) in steps {
+            *shared.params.lock() = *p;
+            for _ in 0..(secs * RATE as f32) as usize {
+                out.push([s.next().unwrap(), s.next().unwrap()]);
+            }
+        }
+        out
+    }
+
+    /// A helicopter chops, it does not hum: above the thump itself the sound
+    /// swells and fades with each blade, hovering and (through the airstream's
+    /// noise) in cruise, outside and in the cabin.
+    #[test]
+    fn a_helicopter_chops_rather_than_hums() {
+        for (name, cabin, v, tip, least) in [("hover", 0.0, 0.0, 0.65, 0.4), ("hover, cabin", 1.0, 0.0, 0.65, 0.3), ("cruise", 0.0, 65.0, 0.82, 0.35), ("cruise, cabin", 1.0, 65.0, 0.82, 0.2)] {
+            let p = h145(cabin);
+            let bpf = p.heli.rev * p.heli.blades;
+            let x = render(Params { heli: Heli { tip_mach: tip, ..p.heli }, airspeed: v, ..p }, &[], 4.0);
+            let mut hp = [Bq::new(Bq::hp, 130.0, 0.7); 2];
+            let env: Vec<f32> = x.iter().map(|s| { let y = hp[0].run(s[0]); hp[1].run(y).abs() }).skip(RATE as usize).collect();
+            let n = env.len() as f32;
+            let (mut re, mut im, mut dc) = (0.0f32, 0.0f32, 0.0f32);
+            for (i, e) in env.iter().enumerate() {
+                let w = 0.5 - 0.5 * (TAU * i as f32 / n).cos();
+                let a = (TAU as f64 * bpf as f64 * i as f64 / RATE as f64) as f32;
+                re += e * w * a.cos();
+                im += e * w * a.sin();
+                dc += e * w;
+            }
+            let depth = 2.0 * re.hypot(im) / dc;
+            println!("{name}: chopped {depth:.2} deep at {bpf:.1} Hz");
+            assert!(depth > least, "{name}: a steady hum ({depth:.2})");
+        }
+    }
+
+    /// A helicopter is loud, and loud where speakers play: close by, outside
+    /// and in its cabin, about as loud as a light single at take-off power,
+    /// and not mostly the blade passing's ~30 Hz, which small speakers and
+    /// headphones barely give out.
+    /// The game hands the synth its parameters through `Shared` only: the
+    /// rotor must be heard from a synth that starts silent, as the game's does
+    /// (`render` seeds `Synth::p` directly, which hid a rotor never switched on).
+    #[test]
+    fn a_helicopter_is_heard_from_a_cold_synth() {
+        let shared = Arc::new(Shared::default());
+        *shared.params.lock() = h145(0.0);
+        let mut s = Synth::new(shared);
+        for _ in 0..RATE * 2 {
+            s.next();
+        }
+        let x: Vec<[f32; 2]> = (0..RATE).map(|_| [s.next().unwrap(), s.next().unwrap()]).collect();
+        let r = rms(&x);
+        assert!(r > 0.5 * rms(&render(h145(0.0), &[], 1.0)), "the rotor is silent ({r:.4})");
+    }
+
+    #[test]
+    fn a_helicopter_is_loud_and_audible() {
+        let low_share = |x: &[[f32; 2]]| {
+            let mut lp = [Bq::new(Bq::lp, 60.0, 0.7); 2];
+            let lo: Vec<[f32; 2]> = x.iter().map(|s| { let y = lp[0].run(s[0]); let y = lp[1].run(y); [y, y] }).collect();
+            (rms(&lo) / rms(x)).powi(2)
+        };
+        let c172 = rms(&render(Params { rpm: 2400.0, power: 1.0, throttle: 1.0, airspeed: 25.0, rolling: 25.0, gear: 1.0, ..flying() }, &[], 3.0));
+        let chase = |cabin: f32, tip: f32, v: f32| Params { heli: Heli { tip_mach: tip, elev: 0.3, front: -0.92, ..h145(cabin).heli }, airspeed: v, dist: 20.0, ..h145(cabin) };
+        for (name, p) in [("hover, chase camera", chase(0.0, 0.65, 0.0)), ("cruise, chase camera", chase(0.0, 0.82, 65.0)), ("hover, cabin", h145(1.0)), ("cruise, cabin", chase(1.0, 0.82, 65.0))] {
+            let x = render(p, &[], 3.0);
+            let (r, low) = (rms(&x), low_share(&x));
+            println!("{name}: {:+.1} dB re a light single's take-off roll, {:.0} % of it under 60 Hz", db(r, c172), low * 100.0);
+            assert!(db(r, c172) > -3.0, "{name}: too quiet ({:.1} dB)", db(r, c172));
+            assert!(low < 0.45, "{name}: mostly sub-bass ({low:.2})");
+        }
+    }
+
+    #[test]
+    fn a_helicopter_thumps_at_its_blade_passing_frequency() {
+        let rc = &crate::aircraft::h145::flight::ROTOR;
+        let nr_rpm = (rc.main.omega() * 60.0 / std::f64::consts::TAU) as f32;
+        let bpf = nr_rpm * rc.main.blades as f32 / 60.0;
+        let hover = render(h145(0.0), &[], 4.0);
+        assert!(hover.iter().all(|s| s[0].is_finite() && s[0].abs() <= 1.0 && s[1].abs() <= 1.0));
+        let f = peak(&hover, 10.0, 80.0);
+        // the rotor at 95 %: the thump follows it down
+        let slow = Params { heli: Heli { rev: h145(0.0).heli.rev * 0.95, ..h145(0.0).heli }, ..h145(0.0) };
+        let f95 = peak(&render(slow, &[], 4.0), 10.0, 80.0);
+        println!("rotor {nr_rpm:.0} rpm x {} blades: expected {bpf:.2} Hz, the strongest below 80 Hz {f:.2} Hz; at 95 % {f95:.2} Hz (expected {:.2})", rc.main.blades, 0.95 * bpf);
+        assert!((f - bpf).abs() < 0.3, "{f} Hz, not the blade passing's {bpf} Hz");
+        assert!((f95 - 0.95 * bpf).abs() < 0.3, "{f95} Hz at 95 %");
+    }
+
+    #[test]
+    fn a_helicopter_sounds_right_and_never_clicks() {
+        let h = h145(0.0);
+        let x = render(h, &[], 3.0);
+        let r = rms(&x);
+        // Blade slap: louder and brighter; a descent seen from ahead and below.
+        let slap = render(Params { heli: Heli { slap: 1.0, front: 0.8, elev: -0.6, ..h.heli }, ..h }, &[], 3.0);
+        // The cabin: duller.
+        let cab = render(h145(1.0), &[], 3.0);
+        // Far off: quieter.
+        let far = render(Params { dist: 400.0, ..h }, &[], 3.0);
+        // Doppler: coming at 60 m/s, the thump is higher by 340/280.
+        let fast = render(Params { heli: Heli { closing: 60.0, ..h.heli }, ..h }, &[], 4.0);
+        let bpf = h.heli.rev * h.heli.blades;
+        let fd = peak(&fast, 10.0, 80.0);
+        println!(
+            "hover {:.3} rms ({:.1} dB re the turboprops' take-off), slap {:+.1} dB, bright {:.3} -> {:.3}; cabin {:+.1} dB bright {:.3}; 400 m {:+.1} dB; approaching at 60 m/s {fd:.2} Hz (expected {:.2})",
+            r,
+            db(r, rms(&render(Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: 1.0, rpm: 1020.0, power: 1.0, throttle: 1.0, airspeed: 0.0, dist: 30.0, ..flying() }, &[], 2.0))),
+            db(rms(&slap), r),
+            bright(&x),
+            bright(&slap),
+            db(rms(&cab), r),
+            bright(&cab),
+            db(rms(&far), r),
+            bpf * 340.0 / 280.0
+        );
+        assert!((0.03..0.6).contains(&r), "hover level {r}");
+        assert!(db(rms(&slap), r) > 1.5 && bright(&slap) > 1.2 * bright(&x), "no slap");
+        assert!(bright(&cab) < bright(&x), "the cabin is not duller");
+        assert!(db(rms(&far), r) < -12.0);
+        assert!((fd - bpf * 340.0 / 280.0).abs() < 0.4, "Doppler: {fd}");
+        // No clicks: a cold start, light-off, spool-up, a damaged rotor winding down; every change as the game makes it.
+        let cold = Heli { ng: [0.0; 2], lit: [false; 2], eng_power: [0.0; 2], rev: 0.0, fan_rev: 0.0, thrust: 0.0, torque: 0.0, ..h.heli };
+        let crank = Heli { ng: [0.16, 0.0], starter: [true, false], ..cold };
+        let light = Heli { ng: [0.2, 0.0], starter: [true, false], lit: [true, false], ..cold };
+        let idle = Heli { ng: [0.68, 0.0], lit: [true, false], rev: h.heli.rev * 0.6, fan_rev: h.heli.fan_rev * 0.6, ..cold };
+        let fly = h.heli;
+        let broken = Heli { unbalance: 1.2, grind: 0.8, rev: h.heli.rev * 0.5, fan_rev: 0.0, ..h.heli };
+        let seq: Vec<(Params, f32)> = [cold, crank, light, idle, fly, broken]
+            .iter()
+            .flat_map(|hh| (0..20).map(move |k| (Params { heli: *hh, ..h }, 0.0166 + 0.0 * k as f32)))
+            .collect();
+        let x = render_seq(&seq);
+        assert!(x.iter().all(|s| s[0].is_finite() && s[0].abs() <= 1.0 && s[1].abs() <= 1.0));
+        let j = jumps(&x);
+        println!("start to wreck: the biggest sample step {j:.3} (rms {:.3})", rms(&x));
+        assert!(j < 0.5, "a click: {j}");
+        // The light-off is heard: louder in the half second after it than cranking.
+        let crank_x = render(Params { heli: crank, ..h }, &[], 0.5);
+        let lit_x = render_seq(&[(Params { heli: crank, ..h }, 0.3), (Params { heli: light, ..h }, 0.6)]);
+        let lit_x = &lit_x[(0.3 * RATE as f32) as usize..];
+        println!("cranking {:.4}, lighting off {:.4}", rms(&crank_x), rms(lit_x));
+        assert!(rms(lit_x) > 1.5 * rms(&crank_x), "no light-off whoosh");
+    }
+
+    #[test]
+    fn the_fenestron_spreads_its_tone() {
+        let h = h145(0.0);
+        let quiet = |fen: bool| Params { heli: Heli { fenestron: fen, thrust: 0.0, ng: [0.0; 2], lit: [false; 2], eng_power: [0.0; 2], torque: 0.0, fan_load: 1.0, ..h.heli }, dist: 8.0, ..h };
+        let bpf = h.heli.fan_rev * h.heli.fan_blades;
+        let band = |x: &[[f32; 2]], f: f32| {
+            let mut b = Bq::new(Bq::bp, f, 40.0);
+            let y: Vec<[f32; 2]> = x.iter().map(|s| { let v = b.run(s[0]); [v, v] }).collect();
+            rms(&y)
+        };
+        let (fen, open) = (render(quiet(true), &[], 2.0), render(quiet(false), &[], 2.0));
+        // (the spacing's wave goes twice round the fan: the tone moves two shaft harmonics either side)
+        let fr2 = 2.0 * h.heli.fan_rev;
+        let share = |x: &[[f32; 2]]| band(x, bpf) / (band(x, bpf - fr2) + band(x, bpf + fr2) + band(x, bpf)).max(1e-9);
+        println!("fan blade passing {bpf:.0} Hz: its share of its neighbourhood, Fenestron {:.2}, evenly spaced {:.2}", share(&fen), share(&open));
+        assert!(share(&fen) < 0.8 * share(&open), "the uneven blades do not spread the tone");
+    }
+
+    #[test]
+    fn rotor_crash_sounds_and_chimes() {
+        let h = h145(0.0);
+        // (how loud its loudest twentieth of a second is)
+        let loudest = |x: &[[f32; 2]]| x.chunks(RATE as usize / 20).map(rms).fold(0.0, f32::max);
+        let q = loudest(&render(h, &[], 2.0));
+        for e in [Event::BladeStrike(1.5), Event::Shatter(1.2), Event::Tear(1.4), Event::Clatter(1.0)] {
+            let x = render(h, &[e], 2.0);
+            assert!(x.iter().all(|s| s[0].is_finite() && s[0].abs() <= 1.0));
+            println!("{e:?}: loudest {:+.1} dB over the rotor's", db(loudest(&x), q));
+            assert!(loudest(&x) > q * 1.25, "{e:?} not heard");
+        }
+        let cab = h145(1.0);
+        let base = rms(&render(cab, &[], 1.0));
+        let qc = loudest(&render(cab, &[], 1.0));
+        for e in [Event::Chime(true), Event::Chime(false)] {
+            let x = render(cab, &[e], 1.0);
+            println!("{e:?}: loudest {:+.1} dB over the cabin's", db(loudest(&x), qc));
+            assert!(loudest(&x) > qc * 1.25);
+        }
+        let horn = render(Params { warn: Warn { nr_low: true, ..Default::default() }, ..cab }, &[], 1.0);
+        assert!(rms(&horn) > base * 1.1, "no low rotor horn");
+    }
+
     #[test]
     fn rockets_roar_and_fall_silent_in_space() {
         let burn = |rocket: f32, air: f32, cabin: f32| Params { rocket, air, cabin, rpm: 0.0, airspeed: 0.0, dist: 230.0, ..flying() };
@@ -2422,6 +2777,19 @@ mod tests {
             ("turboprops at ground idle", Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: 0.72, rpm: 734.4, power: 0.05, throttle: 0.0, airspeed: 0.0, dist: 30.0, ..f }, vec![], 4.0),
             ("turboprops at take-off power", Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: 1.0, rpm: 1020.0, power: 1.0, throttle: 1.0, airspeed: 20.0, dist: 30.0, ..f }, vec![], 5.0),
             ("turboprops cruising, flight deck", Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: 1.0, rpm: 1020.0, power: 0.75, throttle: 0.75, airspeed: 60.0, cabin: 1.0, ..f }, vec![], 5.0),
+            ("helicopter hovering, outside", h145(0.0), vec![], 5.0),
+            ("helicopter hovering, cabin", h145(1.0), vec![], 5.0),
+            ("helicopter descending, blade slap", Params { heli: Heli { slap: 0.9, front: 0.7, elev: -0.5, ..h145(0.0).heli }, ..h145(0.0) }, vec![], 5.0),
+            ("helicopter fast, advancing tip shocks", Params { heli: Heli { tip_mach: 0.9, front: 0.9, elev: 0.0, ..h145(0.0).heli }, airspeed: 75.0, ..h145(0.0) }, vec![], 4.0),
+            ("helicopter cruising, outside", Params { heli: Heli { tip_mach: 0.82, ..h145(0.0).heli }, airspeed: 65.0, ..h145(0.0) }, vec![], 5.0),
+            ("helicopter cruising, cabin", Params { heli: Heli { tip_mach: 0.82, ..h145(1.0).heli }, airspeed: 65.0, ..h145(1.0) }, vec![], 5.0),
+            // (the chase camera: behind the tail and over the disc, some 20 m off)
+            ("helicopter hover, chase camera", Params { heli: Heli { elev: 0.35, front: -0.9, ..h145(0.0).heli }, dist: 20.0, ..h145(0.0) }, vec![], 5.0),
+            ("helicopter cruising, chase camera", Params { heli: Heli { tip_mach: 0.82, elev: 0.3, front: -0.93, ..h145(0.0).heli }, airspeed: 65.0, dist: 22.0, ..h145(0.0) }, vec![], 5.0),
+            ("helicopter flying past at 60 m/s",Params { heli: Heli { closing: 60.0, ..h145(0.0).heli }, ..h145(0.0) }, vec![], 3.0),
+            ("helicopter starting, engine 1", Params { heli: Heli { ng: [0.17, 0.0], lit: [false; 2], starter: [true, false], rev: 0.0, fan_rev: 0.0, thrust: 0.0, eng_power: [0.0; 2], torque: 0.0, ..h145(0.0).heli }, ..h145(0.0) }, vec![], 3.0),
+            ("helicopter rotor strike", Params { heli: Heli { unbalance: 1.0, grind: 0.7, ..h145(0.0).heli }, ..h145(0.0) }, vec![Event::BladeStrike(1.6), Event::Shatter(1.4), Event::Clatter(1.2), Event::Tear(1.0)], 4.0),
+            ("helicopter low rotor horn, cabin", Params { warn: Warn { nr_low: true, ..Default::default() }, ..h145(1.0) }, vec![Event::Chime(true)], 3.0),
         ];
         let scenes: Vec<_> = scenes.into_iter().filter(|s| std::env::var("AUDIO_SCENES").map_or(true, |k| s.0.contains(&k))).collect();
         let mut out: Vec<i16> = Vec::new();

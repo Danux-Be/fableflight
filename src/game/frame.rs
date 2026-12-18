@@ -569,8 +569,16 @@ impl Game {
                         }
                     }
                 }
+                // The rotor's wash along the ground.
+                self.rotor_wash(dt, &mut femit);
+                // What breaking rotor blades, fans and engines throw about.
+                if let Some(fx) = self.plane.heli_mut().map(|h| std::mem::take(&mut h.harm.fx)).filter(|f| !f.is_empty()) {
+                    self.anchor_fx(self.plane.pos);
+                    self.heli_fx(fx, &mut femit);
+                }
                 if let Some(mut imp) = imp {
                     self.r.clear_particles();
+                    self.plane.heli_crash_rotor();
                     let tears = self.wreck_meshes();
                     // A house is no match for an airliner: it goes through
                     // it and on, slowed about as much as the house weighs.
@@ -615,7 +623,7 @@ impl Game {
                         for (t, i) in self.world.buildings_near(site, 9.0 * (power * reach) as f64, if heavy { 700.0 } else { 160.0 }) {
                             self.bring_down(t, i, imp.pos, imp.vel * 0.3, e_hit * 0.01, None, &mut femit);
                         }
-                    } else if !imp.water {
+                    } else if !imp.water && !crash.gentle {
                         // Open ground: a bite is taken out of it (a big one
                         // where an airliner came down steeply).
                         let steep = (-imp.vel.dot(site.normalize()) / imp.vel.length().max(1.0)).clamp(0.0, 1.0) as f32;
@@ -641,7 +649,7 @@ impl Game {
                             self.bring_down(t, i, imp.pos, imp.vel * 0.3, e_hit * 0.01, None, &mut femit);
                         }
                     }
-                    if !imp.water {
+                    if !imp.water && !crash.gentle {
                         // A fireball flattens the trees around; without one only those
                         // the wreck itself ploughs into go down.
                         let blast = if crash.ignited { 26.0 + 30.0 * power as f64 } else { 6.0 + 4.0 * power as f64 };
@@ -778,7 +786,7 @@ impl Game {
         if sm > 0.0 && dt > 0.0 && !self.crashed && !in_menu {
             self.anchor_fx(self.plane.pos);
             self.smoke_acc += sm * 22.0 * dt as f32;
-            let exhaust = self.plane.pos + self.plane.rot * DVec3::new(0.335, -0.75, -2.10);
+            let exhaust = self.plane.pos + self.plane.rot * self.plane.smoke_at();
             let up = self.plane.pos.normalize().as_vec3();
             let fwd = self.plane.forward().as_vec3();
             let pv = self.plane.vel.as_vec3();
@@ -1795,9 +1803,10 @@ impl Game {
         let mut own_lights = Vec::new();
         if !self.crashed && !in_menu {
             let base = Mat4::from_rotation_translation(self.plane.rot.as_quat(), (self.plane.model_pos() - cam).as_vec3());
+            self.plane.rotor_show(dt_real * scale);
             let pose = self.plane.pose(&self.model.pieces);
             // Blades while they can be followed by eye, a blur once they cannot.
-            let blur = ((self.plane.prop_rate - 30.0) / 25.0).clamp(0.0, 1.0) as f32;
+            let blur = self.spec.prop_blur(self.plane.prop_rate);
             let dm = self.plane.dmg;
             let kind = self.spec.id as f32;
             let rain_ph = self.glass.phases();
@@ -1879,7 +1888,10 @@ impl Game {
                     tint: [if self.spec.motor().is_some() { thin } else { blur }, burner, dry, if p.glass && !rocket { rain_ph[2] } else { thin }],
                     glow: if p.glass && !rocket { [0.0, kind, rain_ph[0], rain_ph[1]] } else { [0.0, kind, heat, 0.0] },
                     params,
-                    cast: 1 << render::PLANE_LAYER,
+                    // (From the seat a rotor at speed throws no blade shadows into the
+                    // cabin: a dozen hard flashes a second across the panel would be
+                    // hard on the eyes, and dangerous to photosensitive ones.)
+                    cast: if seat && blur > 0.0 && matches!(p.role, airframe::Role::Blade(_)) { 0 } else { 1 << render::PLANE_LAYER },
                     glass: p.glass,
                     cut: self.piece_cut[i] || torn,
                     tear: [tears[0].gpu(), tears[1].gpu()],
@@ -1896,6 +1908,7 @@ impl Game {
                     cabin,
                     dome,
                     panel,
+                    rotor: if matches!(p.role, airframe::Role::Blade(_) | airframe::Role::RotorDisc | airframe::Role::TailRotor) { self.plane.rotor_draw(p.role) } else { [[0.0; 4]; 3] },
                     ..DrawObj::DEFAULT
                 });
             }

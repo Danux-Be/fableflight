@@ -42,6 +42,8 @@ impl Sample {
         (p.pos, p.vel, p.rot, p.omega, p.stick) = (self.pos, self.vel, self.rot, self.omega, self.stick);
         (p.throttle, p.flaps, p.gear, p.speedbrake, p.canopy) = (self.throttle, self.flaps, self.gear, self.speedbrake, self.canopy);
         (p.burner, p.n1, p.prop, p.prop_rate) = (self.burner, self.n1, self.prop, self.prop_rate);
+        // (a helicopter's rotor: where the replay has it)
+        p.heli_follow_prop(false, 0.0);
         (p.on_ground, p.gear_down, p.flap_set) = (self.on_ground, self.gear_down, self.flap_set);
     }
 

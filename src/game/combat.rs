@@ -111,6 +111,27 @@ impl Game {
         self.flash.push((t!("game.bird_strike").to_string(), self.real));
     }
 
+    /// What a helicopter's breaking rotor, fan and engines throw about
+    /// (`plane::heli::damage::Fx`): splinters, dirt, spray, sparks, leaves, flames.
+    pub(crate) fn heli_fx(&mut self, fx: Vec<(DVec3, DVec3, plane::heli::damage::Fx)>, femit: &mut Vec<(DVec3, render::Particle)>) {
+        use plane::heli::damage::Fx;
+        let up = self.plane.pos.normalize().as_vec3();
+        for (p, v, f) in fx {
+            let r = &mut self.rng;
+            let v = v.as_vec3();
+            let part = match f {
+                // glass and carbon fibre: small, pale, fast, falling out quickly
+                Fx::Splinters => render::Particle { vel: (v + r.dir() * 4.0).into(), life: r.range(1.0, 3.0), size0: r.range(0.03, 0.08), size1: r.range(0.02, 0.06), kind: crash::GLASS, drag: r.range(0.3, 1.0), seed: r.f(), alpha: 0.9, ..Default::default() },
+                Fx::Dirt => render::Particle { vel: (v + r.dir() * 2.0).into(), life: r.range(1.5, 4.0), size0: r.range(0.3, 0.7), size1: r.range(2.0, 4.0), kind: crash::DUST, drag: 1.4, buoy: 0.15, seed: r.f(), alpha: r.range(0.45, 0.75), ..Default::default() },
+                Fx::Spray => render::Particle { vel: (v + r.dir() * 2.0).into(), life: r.range(1.0, 2.5), size0: r.range(0.15, 0.35), size1: r.range(0.5, 1.2), kind: crash::DROPS, drag: r.range(0.2, 0.8), seed: r.f(), alpha: r.range(0.3, 0.55), ..Default::default() },
+                Fx::Sparks => render::Particle { vel: (v + r.dir() * 3.0 + up * 1.5).into(), life: r.range(0.3, 0.9), size0: 0.05, size1: 0.02, kind: crash::SPARK, drag: 0.6, seed: r.f(), alpha: 0.9, ..Default::default() },
+                Fx::Leaves => render::Particle { vel: (v + r.dir() * 2.0).into(), life: r.range(2.0, 5.0), size0: r.range(0.05, 0.12), size1: r.range(0.05, 0.12), kind: crash::LEAF, drag: r.range(1.5, 3.0), seed: r.f(), alpha: 1.0, ..Default::default() },
+                Fx::Fire => render::Particle { vel: (v + r.dir() * 0.8 + up * 1.5).into(), life: r.range(0.5, 1.2), size0: r.range(0.25, 0.5), size1: r.range(0.8, 1.6), temp: r.range(1.3, 2.0), kind: crash::GAS, drag: 1.5, buoy: 1.2, seed: r.f(), alpha: r.range(0.5, 0.8), ..Default::default() },
+            };
+            femit.push((p, part));
+        }
+    }
+
     pub(crate) fn anchor_fx(&mut self, at: DVec3) {
         let stale = self.crash.as_ref().map(|c| c.time > 90.0).unwrap_or(true);
         if stale && (self.fx_anchor - at).length() > 800.0 {
@@ -505,7 +526,9 @@ impl Game {
         let mut out = vec![[Tear::NONE; 2]; airframe::N_GROUPS];
         for g in 0..airframe::N_GROUPS {
             let pieces: Vec<&airframe::Piece> = self.model.pieces.iter().filter(|p| p.group == g && !p.glass).collect();
-            let changed = pieces.iter().any(|p| dm.hidden(p) || dm.tears_for(p).iter().any(|t| t.is_some()));
+            // (a helicopter's bent blades stay bent)
+            let bent = g == airframe::G_PROP && self.plane.heli().is_some_and(|h| h.rotor.blades.iter().any(|b| b.kink[0] > 0.0 || b.warp[0] != 0.0));
+            let changed = bent || pieces.iter().any(|p| dm.hidden(p) || dm.tears_for(p).iter().any(|t| t.is_some()));
             if !changed {
                 continue;
             }
@@ -522,6 +545,9 @@ impl Game {
                 }
                 let base = m.v.len() as u32;
                 m.v.extend_from_slice(&p.mesh.v);
+                if bent && matches!(p.role, airframe::Role::Blade(_)) {
+                    self.plane.bend_blade_mesh(p.role, &mut m.v[base as usize..]);
+                }
                 for t in p.mesh.i.chunks(3) {
                     let gone = t.iter().all(|&i| { let q = Vec3::from(p.mesh.v[i as usize].pos); tears.iter().any(|tr| !tr.keeps(q)) });
                     if !gone {

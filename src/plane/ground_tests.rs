@@ -19,7 +19,8 @@ fn world(surface: Surface) -> World {
 
 /// Every aircraft that stands on wheels.
 fn wheeled() -> impl Iterator<Item = &'static Spec> {
-    BUILTIN.iter().copied().filter(|s| !s.gear.is_empty() && s.rocket().is_none())
+    // (a helicopter stands on its skids in plane/heli, tested there)
+    BUILTIN.iter().copied().filter(|s| !s.gear.is_empty() && s.rocket().is_none() && s.rotor.is_none())
 }
 
 /// Lands on steel skids (the X-15's main gear): nothing to spin up, no brakes,

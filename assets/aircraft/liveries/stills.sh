@@ -6,7 +6,7 @@
 # Each is shot with --still (the aircraft held in the air, gear down, engines
 # stopped, cut out of its surroundings by its body-frame box, post.wgsl
 # `still_alpha`) at three times the picture's size, then cropped to the
-# aircraft and fitted to 680 x 392 (fit.py). Keys: c172 dr400 pa28 bonanza 747 g650 c130 a320 a350 a380.
+# aircraft and fitted to 680 x 392 (fit.py). Keys: c172 dr400 pa28 h145 bonanza 747 g650 c130 a320 a350 a380.
 # FABLEGAME names the binary to use if it is not ./target/release/fablegame (a
 # build kept elsewhere with CARGO_TARGET_DIR).
 # EXTRA adds flags to every shot (e.g. EXTRA="--graphics high"); the a380
@@ -35,6 +35,7 @@ ARGS="$*"
 if [ -z "$ARGS" ] || want c172; then shoot c172 130,0.45,9 c172_none c172_navy c172_royal c172_green c172_burgundy; fi
 if [ -z "$ARGS" ] || want dr400; then shoot dr400 130,0.45,9 dr400_classic dr400_sunburst dr400_aeroclub dr400_green; fi
 if [ -z "$ARGS" ] || want pa28; then shoot pa28 130,0.45,9 pa28_n343mm pa28_red pa28_green pa28_white; (DEST=assets/aircraft; shoot pa28 130,0.45,9 pa28); fi
+if [ -z "$ARGS" ] || want h145; then shoot h145 130,0.30,10 h145_rescue h145_police h145_executive h145_white; (DEST=assets/aircraft; shoot h145 130,0.30,10 h145); fi
 if [ -z "$ARGS" ] || want bonanza; then shoot bonanza 130,0.45,9 bonanza_tan bonanza_blue bonanza_maroon bonanza_green bonanza_white; fi
 if [ -z "$ARGS" ] || want 747; then shoot 747 130,0.45,9 b747_classic b747_orivante b747_kestralis; fi
 if [ -z "$ARGS" ] || want g650; then shoot g650 130,0.45,9 g650_private g650_orivante g650_kestralis; fi

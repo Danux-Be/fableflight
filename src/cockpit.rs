@@ -289,7 +289,7 @@ pub fn blockers(pieces: &[crate::airframe::Piece]) -> Vec<(usize, Vec3, Vec3)> {
     pieces.iter().enumerate().filter(|(_, p)| !p.glass &&
         (p.hotspot.is_some() || matches!(p.name, "cabin" | "yoke" | "pedal" | "cockpit tub" |
             "ejection seat" | "rear ejection seat" | "instrument panel" | "consoles" | "stick" |
-            "flight deck panels" | "flight deck furnishings" | "pedestal" | "crew seats" | "control column") ||
+            "flight deck panels" | "flight deck furnishings" | "pedestal" | "crew seats" | "control column" | "overhead console") ||
          p.anim != crate::airframe::Anim::Fixed && p.group == crate::airframe::G_FUSE))
         .filter_map(|(i, p)| {
             if p.mesh.v.is_empty() { return None; }

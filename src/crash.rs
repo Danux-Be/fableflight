@@ -170,6 +170,10 @@ pub struct Crash {
     steep: f32,
     /// snow trails carved by sliding and tumbling wreckage this frame
     pub snow_marks: Vec<crate::snowtrack::Mark>,
+    /// a wreck that came to rest rather than an impact (a helicopter on its
+    /// side after a rotor strike): the pieces stay about where they lie, no
+    /// crater, nothing thrown, no fireball unless an engine was burning
+    pub gentle: bool,
 }
 
 pub const GAS: f32 = 0.0;
@@ -219,9 +223,13 @@ impl Crash {
         let tank_hit = plane.cause == "wing tank";
         let ignition_chance = crash_ignition_chance(fuel, 0.5 * speed * speed, steep, tank_hit);
         // Flown into a building at speed, the tanks always burst and go up.
-        let ignited = !water && fuel > 0.02 && (imp.building.is_some() || rng.f() < ignition_chance);
+        let gentle = !water && spec.rotor.is_some() && speed < 6.0;
+        let burning = plane.heli().is_some_and(|h| h.engines.iter().any(|e| e.fire));
+        let ignited = if gentle { burning && fuel > 0.02 } else { !water && fuel > 0.02 && (imp.building.is_some() || rng.f() < ignition_chance) };
         let fire_power = power * (0.35 + 0.65 * fuel);
-        let carry = if water {
+        let carry = if gentle {
+            imp.vel * 0.5
+        } else if water {
             // Water gives way, but it is no cushion: the downward part is
             // stopped dead and the pieces skip on along the surface, until
             // the water drags them to a halt.
@@ -375,9 +383,16 @@ impl Crash {
             } else {
                 let wpos = plane.pos + plane.rot * pivot.as_dvec3();
                 let out = (wpos - imp.pos).normalize_or_zero() + up * 0.6;
-                d.pos = wpos + up * 0.5;
-                d.vel = carry * rng.range(0.5, 1.1) as f64 + out * rng.range(6.0, 22.0) as f64 * power as f64 + rng.dir().as_dvec3() * (speed * 0.12) as f64;
-                d.omega = rng.dir().as_dvec3() * rng.range(2.0, 11.0) as f64;
+                if gentle {
+                    // (it settles where it lies: a nudge apart, turning a little)
+                    d.pos = wpos + up * 0.1;
+                    d.vel = carry + out * rng.range(0.2, 1.0) as f64;
+                    d.omega = fuse_omega * 0.5 + rng.dir().as_dvec3() * rng.range(0.1, 0.6) as f64;
+                } else {
+                    d.pos = wpos + up * 0.5;
+                    d.vel = carry * rng.range(0.5, 1.1) as f64 + out * rng.range(6.0, 22.0) as f64 * power as f64 + rng.dir().as_dvec3() * (speed * 0.12) as f64;
+                    d.omega = rng.dir().as_dvec3() * rng.range(2.0, 11.0) as f64;
+                }
             }
             // How it floats if it ends up in the water: the cabin and tail a
             // while (an airliner's sections longer), the wings with their
@@ -410,7 +425,9 @@ impl Crash {
         }
         // Shrapnel: small pieces thrown high, each dragging a smoke streak.
         // (into the water only a few, torn off and thrown up with the spray)
-        let (n_shard, ss) = if heavy { (if water { 12 } else { 24 }, size.sqrt()) } else { (if water { 7 } else { 12 }, 1.0) };
+        let (n_shard, ss) = if gentle {
+            (0, 1.0)
+        } else if heavy { (if water { 12 } else { 24 }, size.sqrt()) } else { (if water { 7 } else { 12 }, 1.0) };
         for k in 0..n_shard {
             let d = (rng.dir() + up.as_vec3() * 1.1).normalize();
             let sp = if water { rng.range(4.0, 16.0) * ss } else if heavy { rng.range(12.0, 45.0) } else { rng.range(18.0, 70.0) } * power;
@@ -483,10 +500,11 @@ impl Crash {
             foam: Vec::new(),
             steep: (-vn / imp.vel.length().max(1.0)).clamp(0.0, 1.0) as f32,
             snow_marks: Vec::new(),
+            gentle,
         };
         // Fuel ignites only when the impact ruptures a tank or carries enough
         // energy to make ignition plausible; ditching never makes a fireball.
-        if ignited {
+        if ignited && !gentle {
             c.pending.push(Blast { at: 0.0, pos: up.as_vec3() * 2.5, power: fire_power });
         }
         if heavy && ignited {

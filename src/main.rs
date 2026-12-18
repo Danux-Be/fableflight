@@ -924,6 +924,8 @@ struct Game {
     /// blow up again where they hit the ground
     kills: Vec<Kill>,
     damage_spec: Option<String>,
+    /// a helicopter's crew alerting bits and rotor brake as last heard (for the chimes and the brake's clunk)
+    heli_cas: (u32, bool),
     /// group wreck meshes have been cut down and need restoring on respawn
     wreck_dirty: bool,
     /// how long the aircraft has lain wrecked (unburnt), and when that was last looked at

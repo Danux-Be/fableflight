@@ -36,6 +36,8 @@ impl Game {
             throttle_set: None,
             reheat_set: None,
             starter: k(KeyCode::KeyO),
+            trim_release: k(KeyCode::Numpad5),
+            beep: [0.0; 2],
         };
         // The keys' pitch, roll and rudder: all or nothing as pressed, built up while held below full sensitivity.
         let sens = self.key_sens;
@@ -51,7 +53,10 @@ impl Game {
             self.radios.obs = (self.radios.obs + obs * 20.0 * dt).rem_euclid(360.0);
         }
         let trim = ax(k(KeyCode::Numpad1), k(KeyCode::Numpad7));
-        if trim != 0.0 && self.mode == Mode::Fly && !self.pause_open && !self.crashed {
+        if self.spec.rotor.is_some() {
+            // (a helicopter: the cyclic's beep trim, fore and aft on the trim keys, sideways on Numpad 4 and 6)
+            c.beep = [trim, ax(k(KeyCode::Numpad6), k(KeyCode::Numpad4))];
+        } else if trim != 0.0 && self.mode == Mode::Fly && !self.pause_open && !self.crashed {
             self.plane.trim_by(trim * dt);
         }
         self.mouse_stick(&mut c);
@@ -516,6 +521,7 @@ impl Game {
     /// later when `held`), or one of the pad's views.
     pub(crate) fn pad_do(&mut self, id: &'static str, held: bool) -> Option<KeyCode> {
         use padmap::{Does, View};
+        let id = if self.spec.rotor.is_some() { padmap::heli(id) } else { id };
         match padmap::does(id, self.spec.rocket().is_some())? {
             Does::View(v) => {
                 if self.cam_mode == settings::TAIL_VIEW {
@@ -1118,6 +1124,20 @@ impl Game {
                 self.status = if *m { t!("game.battery_master_on") } else { t!("game.battery_master_off") }.into();
                 self.status_until = self.real + 3.0;
             }
+            // A helicopter has no magnetos: its engines are started and shut
+            // down with their engine main switches. I: both OFF, or both to IDLE.
+            KeyCode::KeyI if self.spec.rotor.is_some() => {
+                let any_on = self.plane.heli().is_some_and(|h| h.engines.iter().any(|e| e.switch != plane::heli::engine::Switch::Off));
+                if any_on {
+                    self.plane.stop_engine();
+                } else {
+                    self.plane.heli_switch(None, true);
+                }
+                if let Some(h) = self.plane.heli() {
+                    self.status = format!("{} {}", t!("game.engine_main_switches"), h.engines.iter().map(|e| e.switch.label()).collect::<Vec<_>>().join(" / "));
+                    self.status_until = self.real + 3.0;
+                }
+            }
             KeyCode::KeyI => {
                 self.plane.pair_off[0] = [false; 2];
                 self.plane.ignition = !self.plane.ignition;
@@ -1139,6 +1159,34 @@ impl Game {
                 self.plane.starter_on = true;
                 self.status = t!("game.starters_engaged").into();
                 self.status_until = self.real + 3.0;
+            }
+            KeyCode::NumpadAdd | KeyCode::NumpadSubtract if self.spec.rotor.is_some() => {
+                self.plane.heli_switch(None, code == KeyCode::NumpadAdd);
+                if let Some(h) = self.plane.heli() {
+                    self.status = format!("{} {}", t!("game.engine_main_switches"), h.engines.iter().map(|e| e.switch.label()).collect::<Vec<_>>().join(" / "));
+                    self.status_until = self.real + 3.0;
+                }
+            }
+            KeyCode::NumpadMultiply if self.spec.rotor.is_some() => {
+                if let Some(on) = self.plane.toggle_rotor_brake() {
+                    self.status = format!("{} {}", t!("action.rotor_brake"), if on { tr_en("on") } else { tr_en("off") });
+                    // (it only stops a rotor the engines have let go of: running, they drive straight through it)
+                    if on && self.plane.heli().is_some_and(|h| h.engines.iter().any(|e| e.lit())) {
+                        self.status = format!("{}: {}", self.status, t!("game.rotor_brake_engines_running"));
+                        self.status_until = self.real + 6.0;
+                    } else {
+                        self.status_until = self.real + 3.0;
+                    }
+                }
+            }
+            KeyCode::NumpadDivide if self.spec.rotor.is_some() => {
+                if let Some(h) = self.plane.heli_mut() {
+                    h.afcs.sas = !h.afcs.sas;
+                    h.afcs.sync();
+                    let on = h.afcs.sas;
+                    self.status = format!("{} {}", t!("action.sas"), if on { tr_en("on") } else { tr_en("off") });
+                    self.status_until = self.real + 3.0;
+                }
             }
             KeyCode::F4 => {
                 let on = self.plane.running || self.plane.starter_on;

@@ -490,6 +490,19 @@ pub fn spec_engines(spec: &Spec, stage: usize) -> Vec<EngineMount> {
             ei_h2o: 1.4,
             group: G_FUSE,
         }],
+        // A helicopter's turboshafts: their exhausts at the back of the engine cowlings (est. 0.5 m apart).
+        Engine::Rotor => {
+            let n = spec.rotor.map_or(1, |r| r.power.count);
+            (0..n)
+                .map(|i| EngineMount {
+                    pos: Vec3::new(if n > 1 { (i as f32 - 0.5) * 0.9 } else { 0.0 }, 1.05, 2.0),
+                    scale: 0.5,
+                    eta: 0.25,
+                    ei_h2o: 1.25,
+                    group: G_ENGINE,
+                })
+                .collect()
+        }
         Engine::Piston(pe) => {
             let scale = ((pe.power / 135_000.0).powf(0.35) * 0.48).clamp(0.32, 0.75) as f32;
             vec![EngineMount {

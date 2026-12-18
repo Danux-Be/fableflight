@@ -12,6 +12,12 @@ impl Game {
         if self.crashed || self.mode == Mode::Menu || p.on_ground || p.spec.rocket().is_some() {
             return w;
         }
+        // A helicopter's rotor speed horns sound on the ground too (the
+        // low one only once it is flying: `HeliState::warn`).
+        if let Some(h) = p.heli() {
+            (w.nr_low, w.nr_high) = (h.warn.low_nr, h.warn.high_nr && p.sys.powered());
+        }
+        let rotor = p.spec.rotor.is_some();
         let up = p.pos.normalize();
         let (la, lo, h) = geo::pos_to_lla(p.pos);
         let Some(g) = self.world.ground(la, lo) else { return w };
@@ -22,7 +28,8 @@ impl Game {
         let vs = p.vel.dot(up);
         let air = p.ias();
         let pitch = p.forward().dot(up).clamp(-1.0, 1.0).asin().to_degrees();
-        if air > 8.0 {
+        // (a helicopter's fuselage has no stall to warn of)
+        if air > 8.0 && !rotor {
             let sa = p.stall_alpha();
             w.stall = smoothstep(sa - 0.07, sa - 0.01, p.alpha.abs()) as f32;
         }
@@ -121,7 +128,8 @@ impl Game {
         let sa = p.stall_alpha();
         let ground_speed = (p.vel - up * vs).length();
         // The sound was tuned on the light single: a jet's airflow is scaled to match.
-        let jet = !matches!(p.spec.sound, aircraft::Sound::Piston | aircraft::Sound::Rocket);
+        // (A helicopter flies at a light single's speeds.)
+        let jet = !matches!(p.spec.sound, aircraft::Sound::Piston | aircraft::Sound::Rocket | aircraft::Sound::Rotor);
         // (A rocket-powered aeroplane's airflow is a jet's: it is as fast.)
         let sk = if jet || p.spec.motor().is_some() { 0.45 } else { 1.0 };
         let params = audio::Params {
@@ -171,12 +179,103 @@ impl Game {
             // a video: the coach's narration stands clear of the engine and the rain
             duck: if self.video.is_some() { 1.0 } else { 0.0 },
             warn: self.warn,
+            heli: audio::Heli::default(),
         };
+        let mut params = params;
+        if live {
+            self.heli_sound(cam, dt, &mut params, &mut events);
+        }
         if let Some(a) = &self.audio {
             for e in events {
                 a.event(e);
             }
             a.set(params);
         }
+    }
+
+    /// A helicopter's sound (audio.rs `rotor`): the rotor, the fan, the
+    /// turbines and the gearbox from its state, where the camera is, what
+    /// just broke, the crew alerting chimes, the rotor brake's clunk.
+    fn heli_sound(&mut self, cam: DVec3, dt: f64, params: &mut audio::Params, events: &mut Vec<audio::Event>) {
+        let p = &self.plane;
+        let (Some(rc), Some(h)) = (p.spec.rotor, p.heli()) else {
+            self.heli_cas = (0, false);
+            return;
+        };
+        let mr = &rc.main;
+        let g = 9.81 * p.mass();
+        let to_cam = cam - p.pos;
+        let dist = to_cam.length().max(0.1);
+        let d_b = p.rot.inverse() * (to_cam / dist);
+        let cam_v = if dt > 0.0 { (cam - self.prev_cam) / dt } else { DVec3::ZERO };
+        let closing = (p.vel - cam_v).dot(to_cam / dist);
+        // Blade slap: the blades meeting the vortices shed before them, where
+        // the wake stays in the disc's plane (descending at moderate speed:
+        // little flow through the disc), in the vortex ring state, and pulling g.
+        let r = &h.rotor;
+        let bvi = (-(r.lambda / 0.012).powi(2)).exp() * smoothstep(0.05, 0.12, r.mu) * (1.0 - smoothstep(0.25, 0.35, r.mu));
+        let slap = (bvi + 0.8 * r.vrs + 0.5 * smoothstep(1.3, 2.0, p.g_load)).clamp(0.0, 1.0);
+        let fan_ok = p.dmg.tail_rotor > 0.0 && !p.dmg.tail.is_some();
+        let n2 = |i: usize| h.engines.get(i);
+        let eng = |i: usize, f: &dyn Fn(&plane::heli::engine::EngineState) -> f32| n2(i).map_or(0.0, f);
+        let rotor_gone = p.dmg.mast;
+        params.heli = audio::Heli {
+            on: true,
+            rev: (r.omega / std::f64::consts::TAU) as f32,
+            blades: if rotor_gone { 0.0 } else { mr.blades as f32 },
+            thrust: if rotor_gone { 0.0 } else { (r.thrust / g) as f32 },
+            slap: slap as f32,
+            tip_mach: r.tip_mach as f32,
+            fan_rev: if fan_ok { (r.omega * rc.anti.gearing / std::f64::consts::TAU) as f32 } else { 0.0 },
+            fan_blades: rc.anti.blades as f32,
+            fan_load: (h.tail.thrust.abs() / (0.12 * g)).min(1.3) as f32,
+            fenestron: rc.anti.kind == aircraft::rotorcraft::AntiTorqueKind::Fenestron,
+            ng: [eng(0, &|e| e.ng as f32), eng(1, &|e| e.ng as f32)],
+            lit: [n2(0).is_some_and(|e| e.lit()), n2(1).is_some_and(|e| e.lit())],
+            starter: [n2(0).is_some_and(|e| e.starter), n2(1).is_some_and(|e| e.starter)],
+            eng_power: [eng(0, &|e| (e.power / rc.power.p_100) as f32), eng(1, &|e| (e.power / rc.power.p_100) as f32)],
+            ng_hz: (rc.power.ng_rpm / 60.0) as f32,
+            rev_100: (mr.omega() / std::f64::consts::TAU) as f32,
+            torque: p.power as f32,
+            unbalance: (h.harm.unbalance / rc.structure.mount).min(1.5) as f32 * if rotor_gone { 0.0 } else { 1.0 },
+            grind: h.harm.grind as f32,
+            elev: d_b.dot(mr.shaft().as_dvec3()) as f32,
+            front: (-d_b.z) as f32,
+            closing: closing.clamp(-150.0, 150.0) as f32,
+        };
+        // (the engine sources are off: the rotor's model carries it all)
+        params.rpm = 0.0;
+        // What broke, as it broke.
+        let noises: Vec<_> = self.plane.heli_mut().map(|h| std::mem::take(&mut h.harm.sounds)).unwrap_or_default();
+        for n in noises {
+            use plane::heli::damage::Noise;
+            events.push(match n {
+                Noise::Strike(s) => audio::Event::BladeStrike(s),
+                Noise::Shatter(s) => audio::Event::Shatter(s),
+                Noise::Tear(s) => audio::Event::Tear(s),
+                Noise::Clatter(s) => audio::Event::Clatter(s),
+            });
+        }
+        // The crew alerting system: a chime as each new warning or caution comes up.
+        let p = &self.plane;
+        let Some(h) = p.heli() else { return };
+        let bits = if std::ptr::eq(p.spec, &aircraft::h145::SPEC) {
+            aircraft::h145::cockpit::cas_bits(p)
+        } else {
+            // (another helicopter: its warnings from the rotorcraft model's own)
+            let w = &h.warn;
+            (w.low_nr as u32) | (w.high_nr as u32) << 1 | (w.mast as u32) << 2 | (w.eng_out as u32) << 8 | (w.over_power as u32) << 9
+        };
+        let (prev, brake) = self.heli_cas;
+        let new = bits & !prev;
+        if new & 0xff != 0 {
+            events.push(audio::Event::Chime(true));
+        } else if new & 0xff00 != 0 {
+            events.push(audio::Event::Chime(false));
+        }
+        if h.rotor_brake != brake {
+            events.push(audio::Event::Clunk(if h.rotor_brake { 0.7 } else { 0.5 }));
+        }
+        self.heli_cas = (bits, h.rotor_brake);
     }
 }

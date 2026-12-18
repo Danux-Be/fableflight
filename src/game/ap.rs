@@ -43,6 +43,14 @@ impl Game {
         if self.mode == Mode::Fly && dt > 0.0 {
             self.follow_plan();
         }
+        if self.spec.rotor.is_some() {
+            // (a helicopter's AFCS flies its upper modes in the physics step)
+            if self.crashed && self.ap.on {
+                self.ap_disconnect(None);
+            }
+            self.ap_drive_heli();
+            return;
+        }
         if !self.ap.on || dt <= 0.0 || self.mode != Mode::Fly || self.pause_open {
             return;
         }
@@ -68,6 +76,10 @@ impl Game {
             self.approach_drive(dt, c);
             return;
         }
+        if self.spec.rotor.is_some() {
+            self.ap_drive_heli();
+            return;
+        }
         if !self.ap.on {
             return;
         }
@@ -91,6 +103,35 @@ impl Game {
                 }
             }
             Err(why) => self.ap_disconnect(Some(why)),
+        }
+    }
+
+    /// A helicopter's autopilot: the panel's modes set the AFCS's upper modes
+    /// (`plane::heli::afcs`), which fly the cyclic and the collective in the
+    /// physics step. HDG flies the bug; GPS the plan's track as a heading
+    /// (no wind correction); NAV and APR fly the heading bug (their coupling
+    /// is not modelled for helicopters); ALT holds the altitude, VS the
+    /// vertical speed through the collective; the speed (A/T) is held by
+    /// pitch. With the autopilot off only the SAS and attitude hold work.
+    fn ap_drive_heli(&mut self) {
+        let ap = &self.ap;
+        let upper = if ap.on && !self.crashed {
+            let hdg = match ap.lat {
+                autopilot::Lat::Roll => None,
+                autopilot::Lat::Gps => Some(ap.gps_trk.unwrap_or(ap.hdg)),
+                _ => Some(ap.hdg),
+            };
+            plane::heli::Upper {
+                hdg: hdg.map(f64::to_radians),
+                alt: (ap.vert == autopilot::Vert::Alt).then_some(ap.alt),
+                vs: (ap.vert == autopilot::Vert::Vs).then_some(ap.vs),
+                ias: ap.at.then_some(ap.spd),
+            }
+        } else {
+            plane::heli::Upper::default()
+        };
+        if let Some(h) = self.plane.heli_mut() {
+            h.afcs.upper = upper;
         }
     }
 

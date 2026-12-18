@@ -61,6 +61,12 @@ pub mod pat {
     pub const NONSLIP: f32 = 21.0; // gritty floor coating
     pub const STRIPE: f32 = 22.0; // yellow and black hazard stripes: extra = pitch (m); negative: rings along uv.y
     pub const HOSE: f32 = 23.0; // corrugated hose: ribs along uv.y
+    /// a rotor blade that bends as it is drawn (plane.wgsl `blade_bend`): uv =
+    /// (span fraction from the hub, chordwise metres toward the leading
+    /// edge); on the rotor's blur disc (`mat::PROPDISC`) uv is the point in
+    /// the rotor's plane (m; x aft, y the way the blades turn), wear the
+    /// blade count, extra the radius, the colour's alpha the chord
+    pub const BLADE: f32 = 24.0;
 }
 /// Light ids (vertex `mat.w` on LAMP); keep in step with plane.wgsl.
 pub mod lamp {
@@ -657,6 +663,19 @@ pub enum Input {
     /// bit n of `Plane::switches`; the Archer's FUEL PUMP 0, NAV LIGHT 1,
     /// STROB LIGHT 2)
     Switch(u8),
+    /// a helicopter's controls and rotor (`Plane::heli`): 0 the collective
+    /// lever (0 down .. 1 up), 1 the cyclic fore and aft (+1 aft), 2 the
+    /// cyclic left and right (+1 right), 3 the pedals (+1 right), 4 the main
+    /// rotor's tip-path plane tilted forward (rad), 5 tilted toward the
+    /// advancing side (rad), 6 the coning (rad), 7 the rotor brake lever
+    /// (0 off, 1 on), 8 and 9 engine 1's and 2's main switch (0 OFF, 0.5 IDLE, 1 FLT),
+    /// 10 the anti-torque fan's angle (rad), 11 to 14 how far each cross
+    /// tube's end is pushed up (m: left front, right front, left aft, right
+    /// aft; the ground's push and a hard landing's lasting sag)
+    Rotor(u8),
+    /// main rotor blade `n`'s flap (rad, up +), and its feathering pitch (rad)
+    Blade(u8),
+    BladePitch(u8),
 }
 
 /// How an input is shaped before it moves a piece.
@@ -787,6 +806,17 @@ pub enum Role {
     Gear(u8),
     /// a canopy that the airstream can tear off (see `Spec::canopy_q`)
     Canopy,
+    /// a helicopter's main rotor blade `n` (its flexbeam root and the blade
+    /// itself, see `rotorcraft::add_main_rotor`): lost whole, or its outer
+    /// part cut off at the span `Damage::blades` leaves it (damage.rs)
+    Blade(u8),
+    /// the main rotor's blur disc (drawn with the blades that are left)
+    RotorDisc,
+    /// the main rotor's head (what turns with it but does not flap): gone
+    /// with the blades when the mast shears (`Damage::mast`)
+    RotorHead,
+    /// a helicopter's tail rotor or Fenestron fan, its blur and its stators
+    TailRotor,
 }
 
 /// When a piece is drawn.

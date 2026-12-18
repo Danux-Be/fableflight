@@ -18,6 +18,7 @@ mod airlife;
 mod ramp;
 mod helis;
 mod details;
+mod downwash;
 mod sound;
 mod frame;
 mod start_menu;

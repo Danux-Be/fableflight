@@ -51,7 +51,7 @@ impl Game {
         self.plane.wind = self.wx.steady(self.plane.pos, agl.max(2.0));
         self.plane.vel += self.plane.wind;
         if let Some(spec) = &self.damage_spec {
-            self.plane.dmg.apply_spec(spec);
+            self.plane.apply_damage(spec);
         }
         self.restore_wreck_meshes();
         self.flash.clear();
@@ -85,7 +85,7 @@ impl Game {
             self.plane.cold_and_dark();
         }
         if let Some(spec) = &self.damage_spec {
-            self.plane.dmg.apply_spec(spec);
+            self.plane.apply_damage(spec);
         }
         self.gauges = gauges::Gauges::new(&self.plane, self.frame ^ 0x51ed);
         self.cam_pos = self.plane.pos - self.plane.forward() * self.spec.cam_dist;
@@ -331,6 +331,10 @@ impl Game {
 
     /// What the flight log saw: a graded touchdown shows on the status line.
     pub(crate) fn flight_event(&mut self, ev: flightlog::Event) {
+        // (a helicopter wreck settling is no landing)
+        if matches!(ev, flightlog::Event::Landed(_)) && self.plane.heli_wrecked() {
+            return;
+        }
         if let flightlog::Event::Landed(l) = &ev {
             self.challenge_landed(l);
             self.career_landed(l);

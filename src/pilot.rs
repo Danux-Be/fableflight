@@ -103,6 +103,7 @@ pub static BADGES: &[Badge] = &[
     b("night", "Night flyer", "Land between dusk and dawn.", 250),
     b("sound_barrier", "Sound barrier", "Fly faster than Mach 1.", 300),
     b("mach3", "Blackbird", "Fly at Mach 3.", 600),
+    b("rotor", "Rotorhead", "Fly a helicopter.", 150),
     b("edge", "Edge of space", "Climb above 70,000 feet.", 500),
     b("all_types", "Type collector", "Fly every built-in aircraft.", 1000),
     b("graduate", "Graduate", "Finish every tutorial.", 500),
@@ -245,6 +246,9 @@ impl Game {
         }
         if f.air_time >= 3.0 * 3600.0 && f.outcome != Outcome::Crashed {
             self.unlock("marathon");
+        }
+        if self.spec.rotor.is_some() && f.air_time > 0.0 && f.outcome != Outcome::Crashed {
+            self.unlock("rotor");
         }
         self.sweep_badges();
     }

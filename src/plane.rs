@@ -22,7 +22,7 @@ use crate::geo;
 use crate::world::{TreeRef, World};
 use glam::{DMat3, DQuat, DVec3, Mat4, Vec3};
 
-mod heli;
+pub mod heli;
 mod rocket;
 #[cfg(test)]
 mod modes;
@@ -63,6 +63,12 @@ pub struct Controls {
     /// a lever's position past the military detent (0..1 of the afterburner
     /// range), from a throttle axis; none: the keys push it through the detent.
     pub reheat_set: Option<f64>,
+    /// a helicopter's force trim release held: the cyclic and pedals'
+    /// trim follows the hand, and stays where it is let go of
+    pub trim_release: bool,
+    /// a helicopter's beep trim (the cyclic's four-way hat): pitch (+ nose
+    /// up) and roll (+ right), -1..1, for as long as it is held
+    pub beep: [f64; 2],
 }
 
 /// An aircraft ploughing into a building after hitting its wall. It does not
@@ -332,6 +338,8 @@ pub struct Plane {
     /// model's memory, the elevator trim (-1 full nose down .. 1 full nose up),
     /// and whether the auto-trim assist winds it while the pilot flies
     pub airframe: Option<Box<aero::Airframe>>,
+    /// a helicopter's rotors, engines and flight controls (`Spec::rotor`; see `plane/heli`)
+    pub heli: Option<Box<heli::HeliState>>,
     pub aero_st: aero::State,
     pub pitch_trim: f64,
     pub auto_trim: bool,
@@ -593,8 +601,9 @@ impl Plane {
             auto: false,
             // Every aeroplane flies on its strips: on its own rig, or one
             // derived from its `Spec` (see `check_derived_rig`).
-            airframe: if spec.rocket().is_some() { None } else { Some(Box::new(aero::Airframe::build(spec, &spec.rig.copied().unwrap_or_else(|| aero::Rig::derive(spec))))) },
+            airframe: if spec.rocket().is_some() || spec.rotor.is_some() { None } else { Some(Box::new(aero::Airframe::build(spec, &spec.rig.copied().unwrap_or_else(|| aero::Rig::derive(spec))))) },
             aero_st: aero::State::default(),
+            heli: spec.rotor.map(|rc| Box::new(heli::HeliState::new(rc))),
             pitch_trim: 0.0,
             auto_trim: true,
             last_thrust: 0.0,
@@ -616,6 +625,10 @@ impl Plane {
         p.rig_for_cruise();
         if spec.rocket().is_some() {
             p.rocket_air_start(f, u, speed);
+            return p;
+        }
+        if let Some(rc) = spec.rotor {
+            p.heli_air_start(rc, f, u, speed);
             return p;
         }
         // Nose up by the angle of attack that carries the weight at this speed
@@ -656,7 +669,7 @@ impl Plane {
             return Self::spawn_pad(spec, lat, lon, h, heading);
         }
         // The wheels just touching (it settles onto its oleos).
-        let sag = -spec.gear.iter().map(|l| l.at.y).fold(0.0f64, f64::min);
+        let sag = -spec.gear.iter().map(|l| l.at.y - Self::skid_r(spec, l)).fold(0.0f64, f64::min);
         let mut p = Self::spawn(spec, lat, lon, h + sag, heading, 0.0);
         let (e, n, u) = geo::enu(p.pos);
         let f = n * heading.cos() + e * heading.sin();
@@ -674,6 +687,8 @@ impl Plane {
                 p.prop_rate = fe.idle * fe.n1_rpm * std::f64::consts::TAU / 60.0;
             }
             Engine::Rocket(_) => {}
+            // (rotor turning at 100 %, collective down: below)
+            Engine::Rotor => {}
             // (on the ground: cold, the turbopump still)
             Engine::Motor(_) => {
                 (p.n1, p.running, p.burner) = (0.0, false, 0.0);
@@ -690,6 +705,10 @@ impl Plane {
             p.trim_strips(speed, (density(h), sound_speed(h)));
             p.trim = 0.08;
         }
+        if let Some(rc) = spec.rotor {
+            p.heli_ground_start(rc);
+            p.trim = 0.0;
+        }
         p.on_ground = true;
         p.hold = true;
         p
@@ -699,7 +718,12 @@ impl Plane {
         if let Some(rk) = self.spec.rocket() {
             return rk.stages[self.stage].z[1] - self.origin;
         }
-        -self.spec.gear.iter().map(|l| l.at.y).fold(0.0f64, f64::min)
+        -self.spec.gear.iter().map(|l| l.at.y - Self::skid_r(self.spec, l)).fold(0.0f64, f64::min)
+    }
+    /// A helicopter's leg is its skid tube's (or wheel's) centre, which
+    /// stands its radius over the ground; an aeroplane's is where it touches.
+    fn skid_r(spec: &Spec, l: &crate::aircraft::Leg) -> f64 {
+        if spec.rotor.is_some() { l.wheel_r } else { 0.0 }
     }
     /// How high above the ground its origin is as it stands on it now.
     pub fn stand_height(&self) -> f64 {
@@ -785,6 +809,7 @@ impl Plane {
         (self.ignition, self.mixture, self.running, self.starter_on, self.auto_start) = (false, 0.0, false, false, 0.0);
         (self.throttle, self.charge, self.power, self.prop_rate, self.n1, self.fuel_flow) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         self.sys.elec.master = false;
+        self.heli_cold();
     }
 
     /// The start a pilot would make: mixture rich, magnetos (fuel controls)
@@ -793,7 +818,11 @@ impl Plane {
         (self.mixture, self.ignition) = (1.0, true);
         self.sys.elec.master = true;
         self.throttle = self.throttle.min(0.1);
-        if self.spec.is_jet() {
+        if self.spec.rotor.is_some() {
+            // (a helicopter: collective down, the engine main switches to IDLE then FLT)
+            self.throttle = 0.0;
+            self.heli_start();
+        } else if self.spec.is_jet() {
             self.starter_on = true;
             self.auto_start = 120.0;
         } else {
@@ -803,6 +832,9 @@ impl Plane {
 
     /// Shut down: mixture to cut-off (a jet: fuel controls to CUTOFF).
     pub fn stop_engine(&mut self) {
+        if self.spec.rotor.is_some() {
+            self.heli_stop();
+        }
         if self.spec.is_jet() {
             self.ignition = false;
         } else {
@@ -969,6 +1001,10 @@ impl Plane {
     /// How far past its speed limits it is (m/s indicated; the Mach limit counted
     /// as the same margin in speed), negative within them.
     pub fn overspeed(&self) -> f64 {
+        if let Some(h) = self.heli() {
+            // (a helicopter's VNE falls with height and with power: plane/heli)
+            return self.ias() - h.vne;
+        }
         self.excess(self.ias(), self.mach())
     }
     fn excess(&self, ias: f64, mach: f64) -> f64 {
@@ -980,6 +1016,10 @@ impl Plane {
     /// for the airspeed it has (to fly level, or on a glide of `descent` m/s),
     /// the power set to match.
     pub fn configure(&mut self, notch: u8, gear_down: bool, descent: f64) {
+        if self.spec.rotor.is_some() {
+            self.heli_configure(descent);
+            return;
+        }
         self.flap_set = notch.min(self.spec.max_notch());
         self.flaps = self.spec.flap_frac(self.flap_set);
         (self.law.gamma, self.law.phi) = (f64::NAN, f64::NAN);
@@ -1142,7 +1182,8 @@ impl Plane {
             Input::Compress(k) => self.compress[k as usize] as f32,
             Input::Wheel(k) => self.wheel_rot[k as usize] as f32,
             Input::Steer => self.steer_angle() as f32,
-            Input::Prop => (self.prop % std::f64::consts::TAU) as f32,
+            // (a helicopter's rotor: where it is drawn, plane/heli `rotor_show`)
+            Input::Prop => self.heli().map_or(self.prop % std::f64::consts::TAU, |h| h.show_az) as f32,
             // (a fighter's lever reaches the military detent short of the stop; reheat is the travel past it)
             Input::Throttle if matches!(self.spec.id, 2 | 3 | 4 | 7) => (self.throttle * 0.88 + self.reheat * 0.12) as f32,
             Input::Throttle => self.throttle as f32,
@@ -1173,6 +1214,9 @@ impl Plane {
             Input::MasterArm => self.master_arm as u8 as f32,
             Input::Switch(k) => (self.switches >> k & 1) as f32,
             Input::Launcher(k) => self.launcher.get(k as usize).copied().unwrap_or(0.0) as f32,
+            Input::Rotor(k) => self.heli_input(k),
+            Input::Blade(k) => self.blade_shown(k as usize).0 as f32,
+            Input::BladePitch(k) => self.blade_shown(k as usize).1 as f32,
         }
     }
 
@@ -1877,7 +1921,7 @@ impl Plane {
             }
             Engine::Fan(fe) => Self::fan_thrust(fe, Self::n1_target(fe, throttle), v, h) * self.inlet(v / sound_speed(h)) * self.dry_fade(fe, v / sound_speed(h)),
             Engine::Motor(m) if throttle > Self::MOTOR_OFF => m.thrust(throttle, pressure_ratio(h) * P_SL),
-            Engine::Rocket(_) | Engine::Motor(_) => 0.0,
+            Engine::Rocket(_) | Engine::Motor(_) | Engine::Rotor => 0.0,
         }
     }
     /// The engine already running as the throttle has it.
@@ -1888,7 +1932,7 @@ impl Plane {
                 self.n1 = Self::n1_target(fe, self.throttle);
                 self.prop_rate = self.n1 * fe.n1_rpm * std::f64::consts::TAU / 60.0;
             }
-            Engine::Rocket(_) | Engine::Motor(_) => {}
+            Engine::Rocket(_) | Engine::Motor(_) | Engine::Rotor => {}
         }
     }
     /// A rocket motor's throttle at or below this is OFF.
@@ -1967,6 +2011,12 @@ impl Plane {
 
     /// Wind the trim (the trim wheel or keys): `d` of +1 is a second's worth nose up.
     pub fn trim_by(&mut self, d: f64) {
+        if let Some(h) = self.heli_mut() {
+            // (a helicopter: the cyclic's beep trim, fore and aft, end to end in about eight seconds)
+            h.trim.x = (h.trim.x + d * 0.25).clamp(-1.0, 1.0);
+            h.afcs.sync();
+            return;
+        }
         if self.airframe.as_deref().is_some_and(|af| af.rig.fcs.g_law && af.rig.fcs.speed_hold > 0.0) {
             // A speed-stable g law is trimmed to a speed: nose up is slower,
             // 2% a second.
@@ -2675,6 +2725,7 @@ impl Plane {
             && self.wheel_spin.iter().all(|x| x.is_finite())
             && self.wing_flex.iter().all(|x| x.is_finite())
             && self.wing_flex_v.iter().all(|x| x.is_finite())
+            && self.heli.as_ref().is_none_or(|h| h.is_finite())
     }
 
     fn step_inner(&mut self, dt: f64, c: &Controls, world: &World) -> Option<Impact> {
@@ -2693,8 +2744,8 @@ impl Plane {
             self.prop += dt * self.prop_rate;
             return None;
         }
-        if let Some(rt) = &spec.rotor {
-            return self.step_rotor(dt, c, world, rt);
+        if let Some(rc) = spec.rotor {
+            return self.step_rotor(dt, c, world, rc);
         }
         if let Engine::Rocket(rk) = &spec.engine {
             return self.step_rocket(dt, c, world, rk);
@@ -3142,7 +3193,8 @@ impl Plane {
                 force_b += DVec3::NEG_Z * thrust;
                 self.dmg.smoke = if self.dmg.engine < 1.0 { (1.0 - self.dmg.engine) * (0.3 + 0.7 * self.burner as f32) } else { 0.0 };
             }
-            Engine::Rocket(_) => {}
+            // (a helicopter flies on plane/heli, never here)
+            Engine::Rocket(_) | Engine::Rotor => {}
         }
         self.prop += dt * self.prop_rate;
         self.fuel = (self.fuel - self.fuel_flow * dt).max(0.0);
@@ -3156,7 +3208,7 @@ impl Plane {
             Engine::Piston(_) => self.running && self.prop_rate > 95.0,
             Engine::Fan(fe) => self.running && self.n1 > 0.8 * fe.idle,
             // (its auxiliary power units, on hydrogen peroxide, make the electricity)
-            Engine::Rocket(_) | Engine::Motor(_) => true,
+            Engine::Rocket(_) | Engine::Motor(_) | Engine::Rotor => true,
         };
         let cranking = !self.running && (c.starter || self.auto_start > 0.0 || self.starter_on);
         // (The A350's generators carry its buses with the batteries off: systems::Electrics::gen_bus.)
@@ -4140,6 +4192,7 @@ struct StateSnapshot {
     wheel_spin: [f64; MAX_GEAR],
     wing_flex: [f64; 2],
     wing_flex_v: [f64; 2],
+    heli: Option<Box<heli::HeliState>>,
 }
 
 impl StateSnapshot {
@@ -4154,10 +4207,14 @@ impl StateSnapshot {
             trim: p.trim, compress: p.compress,
             wheel_rot: p.wheel_rot, wheel_spin: p.wheel_spin,
             wing_flex: p.wing_flex, wing_flex_v: p.wing_flex_v,
+            heli: p.heli.clone(),
         }
     }
 
     fn restore(self, p: &mut Plane) {
+        if self.heli.is_some() {
+            p.heli = self.heli;
+        }
         p.pos = self.pos;
         p.vel = self.vel;
         p.rot = self.rot;
@@ -6176,7 +6233,8 @@ mod tests {
     #[test]
     fn gust_gradients_follow_the_airframe() {
         let mut rows = Vec::new();
-        for spec in crate::aircraft::BUILTIN {
+        // (a helicopter samples the field across its rotor disc itself: plane/heli)
+        for spec in crate::aircraft::BUILTIN.iter().filter(|s| s.rotor.is_none()) {
             let v = spec.cruise.clamp(40.0, 120.0);
             let mut p = Plane::spawn(spec, 0.6, -2.1, 1500.0, 0.0, v);
             let (sw, len) = (1.5, 300.0);

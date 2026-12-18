@@ -488,7 +488,8 @@ mod tests {
     fn planes() -> Vec<&'static crate::aircraft::Spec> {
         // (Not the X-15: it had no autopilot to hold a height, and its rocket
         // burns out in a minute and a half; it glides the rest of the way.)
-        aircraft::BUILTIN.iter().copied().filter(|s| s.rocket().is_none() && s.motor().is_none()).collect()
+        // (a helicopter's AFCS flies its upper modes itself: plane/heli/afcs)
+        aircraft::BUILTIN.iter().copied().filter(|s| s.rocket().is_none() && s.motor().is_none() && s.rotor.is_none()).collect()
     }
 
     /// In the air, level, `alt` metres up, heading north, at a speed it
