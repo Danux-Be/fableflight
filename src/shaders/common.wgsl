@@ -2978,28 +2978,36 @@ fn cut_vert(k: u32) -> vec2f {
   let r = G.cut_v[k / 2u];
   return select(r.xy, r.zw, (k & 1u) == 1u);
 }
+// (No `continue` in these loops. Written with it, the scenery shaders that
+// call photo_hides fault on Apple GPUs wherever the 3D tiles cover the ground,
+// even with no cuts at all: the frame is lost and a Mac's screen goes black.)
 fn photo_cut_at(P: vec3f, floor: bool) -> bool {
   let n = u32(G.photo.w);
-  for (var i = 0u; i < n; i++) {
+  var c = false;
+  var i = 0u;
+  loop {
+    if (i >= n || c) { break; }
     let h0 = G.cut[i * 3u];
     let d = P - h0.xyz;
     let e = G.cut[i * 3u + 1u];
     let nn = G.cut[i * 3u + 2u];
     let q = vec2f(dot(d, e.xyz), dot(d, nn.xyz));
-    if (dot(q, q) > h0.w * h0.w) { continue; }
-    if (floor && dot(d, cross(e.xyz, nn.xyz)) < 0.0) { continue; }
-    let first = u32(nn.w);
-    let count = u32(e.w);
-    var c = false;
-    var pj = cut_vert(first + count - 1u);
-    for (var k = 0u; k < count; k++) {
-      let pk = cut_vert(first + k);
-      if ((pk.y > q.y) != (pj.y > q.y) && q.x < (pj.x - pk.x) * (q.y - pk.y) / (pj.y - pk.y) + pk.x) { c = !c; }
-      pj = pk;
+    if (dot(q, q) <= h0.w * h0.w && !(floor && dot(d, cross(e.xyz, nn.xyz)) < 0.0)) {
+      let first = u32(nn.w);
+      let count = u32(e.w);
+      var pj = cut_vert(first + max(count, 1u) - 1u);
+      var k = 0u;
+      loop {
+        if (k >= count) { break; }
+        let pk = cut_vert(first + k);
+        if ((pk.y > q.y) != (pj.y > q.y) && q.x < (pj.x - pk.x) * (q.y - pk.y) / (pj.y - pk.y) + pk.x) { c = !c; }
+        pj = pk;
+        k++;
+      }
     }
-    if (c) { return true; }
+    i++;
   }
-  return false;
+  return c;
 }
 fn photo_cut(P: vec3f) -> bool { return photo_cut_at(P, true); }
 // Our own scenery at P stands under the mesh, so casts no shadow (the mesh
