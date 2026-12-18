@@ -36,7 +36,9 @@ const RADAR_STALE: i64 = 2700;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub clouds: f32,
-    /// None: the report says nothing about it (keep what there is)
+    /// the cloud base, m above the station's ground (the layer stands on
+    /// the ground round the aircraft, weather.rs `step_ground`); None: the
+    /// report says nothing about it (keep what there is)
     pub base_m: Option<f32>,
     pub depth_m: f32,
     pub alto: f32,
@@ -535,7 +537,7 @@ fn from_metar(m: &serde_json::Value) -> Option<Target> {
                 "OVC" | "OVX" | "VV" => 1.0,
                 _ => return None,
             };
-            Some((cover, (c["base"].as_f64()? / 3.28084 + elev) as f32))
+            Some((cover, (c["base"].as_f64()? / 3.28084) as f32))
         })
         .collect();
     layers.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -800,7 +802,7 @@ fn from_open_meteo(j: &serde_json::Value) -> Option<Target> {
     let mid = (f("cloud_cover_mid").unwrap_or(0.0) / 100.0) as f32;
     // Cumulus base from the spread: about 125 m per degree.
     let base = match (f("temperature_2m"), f("dew_point_2m")) {
-        (Some(t), Some(d)) => Some(((t - d).max(0.0) * 125.0 + elev).clamp(300.0, 4000.0) as f32),
+        (Some(t), Some(d)) => Some(((t - d).max(0.0) * 125.0).clamp(300.0, 4000.0) as f32),
         _ => None,
     };
     let storms = match code {
@@ -931,7 +933,7 @@ mod tests {
         // FEW at 1200 ft and BKN at 2500 ft are one layer; OVC at 8000 ft is mid-level cloud.
         assert_eq!(t.clouds, 0.75);
         assert_eq!(t.alto, 1.0);
-        assert!((t.base_m.unwrap() - (1200.0 / 3.28084 + 25.0) as f32).abs() < 0.5);
+        assert!((t.base_m.unwrap() - (1200.0 / 3.28084) as f32).abs() < 0.5);
         assert!(t.haze < 2.0);
 
         let cavok = serde_json::json!({"icaoId":"EBBR","rawOb":"METAR EBBR 151720Z 19010KT CAVOK 10/09 Q0999","elev":56,"wdir":190,"wspd":10,"visib":"6+","clouds":[]});

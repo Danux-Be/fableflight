@@ -421,7 +421,7 @@ impl Game {
     pub(crate) fn systems_card(&self, ctx: &egui::Context, vs: f64, base_up: f64) -> Option<Rect> {
         let p = &self.plane;
         let rocket = p.engines().is_some();
-        if !rocket && !self.missiles_ok() && p.heli().is_none() {
+        if !rocket && !self.missiles_ok() {
             return None;
         }
         let amber = Color32::from_rgb(255, 196, 80);
@@ -448,9 +448,6 @@ impl Game {
                         }
                         row(ui, t!("flight.mass_load"), format!("{:.0} t  ·  {:.1} g", p.mass() / 1000.0, p.g_load), TEXT);
                     });
-                }
-                if let (Some(h), Some(rc)) = (p.heli(), self.spec.rotor) {
-                    self.rotor_rows(ui, h, rc, amber);
                 }
                 if self.missiles_ok() {
                     let armed = self.weapons.armed;
@@ -493,74 +490,6 @@ impl Game {
             });
         });
         Some(r.response.rect)
-    }
-}
-
-impl Game {
-    /// A helicopter's engine and rotor figures, as its displays show them
-    /// (the H145's Helionix: NR and N2, the first limit indicator, then
-    /// each engine's torque, N1 (Ng) and TOT), and what the AFCS holds.
-    /// Amber past the maximum continuous rating (or NR out of its range),
-    /// red past the limit in force.
-    fn rotor_rows(&self, ui: &mut egui::Ui, h: &crate::plane::heli::HeliState, rc: &crate::aircraft::rotorcraft::Rotorcraft, amber: Color32) {
-        use crate::plane::heli::{Limiter, Switch};
-        let red = Color32::from_rgb(255, 90, 80);
-        let row = |ui: &mut egui::Ui, k: &str, v: String, col: Color32| {
-            ui.label(RichText::new(k).font(menu::caption()).color(DIM));
-            ui.label(RichText::new(v).font(num_s()).color(col));
-            ui.end_row();
-        };
-        let pp = &rc.power;
-        let nr = h.nr(rc);
-        let w = &h.warn;
-        ui.label(tag_text(self.spec.name));
-        egui::Grid::new("rotor").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
-            let col = if w.high_nr || w.low_nr { red } else if nr > rc.limits.nr_on[1] - 0.01 || (nr < rc.limits.nr_on[0] && nr > 0.1) { amber } else { TEXT };
-            let n2: Vec<String> = h.engines.iter().map(|e| format!("{:.0}", e.n2 * 100.0)).collect();
-            row(ui, "NR · N2", format!("{:.1} %  ·  {} %", nr * 100.0, n2.join(" / ")), col);
-            let fli = h.engines.iter().map(|e| e.fli).fold(0.0, f64::max);
-            let lim = h.engines.iter().max_by(|a, b| a.fli.total_cmp(&b.fli)).map_or("", |e| match e.limiter {
-                Limiter::Torque => "TQ",
-                Limiter::Ng => "N1",
-                Limiter::Tot => "TOT",
-            });
-            let col = if fli > 10.0 { red } else if fli > 10.0 * pp.aeo_mcp.tq / pp.aeo_top.tq { amber } else { TEXT };
-            row(ui, "FLI", format!("{fli:.1}  ·  {lim}"), col);
-            let each = |f: &dyn Fn(&crate::plane::heli::EngineState) -> String| h.engines.iter().map(f).collect::<Vec<_>>().join("  ·  ");
-            let over = |e: &crate::plane::heli::EngineState, v: f64, mcp: f64, top: f64| if v > top { red } else if v > mcp && e.phase == crate::plane::heli::Phase::Flight { amber } else { TEXT };
-            let worst = |f: &dyn Fn(&crate::plane::heli::EngineState) -> Color32| {
-                let c: Vec<Color32> = h.engines.iter().map(f).collect();
-                if c.contains(&red) { red } else if c.contains(&amber) { amber } else { TEXT }
-            };
-            let oei = h.engines.iter().filter(|e| e.phase == crate::plane::heli::Phase::Flight).count() == 1 && h.engines.len() > 1;
-            let (tq_mcp, tq_top) = if oei { (pp.oei_mcp.tq, pp.oei_30s.tq) } else { (pp.aeo_mcp.tq, pp.aeo_top.tq) };
-            row(ui, "TQ", format!("{} %", each(&|e| format!("{:.0}", e.tq))), worst(&|e| over(e, e.tq, tq_mcp, tq_top)));
-            row(ui, "N1", format!("{} %", each(&|e| format!("{:.1}", e.ng * 100.0))), worst(&|e| over(e, e.ng * 100.0, pp.aeo_mcp.ng, if oei { pp.oei_30s.ng } else { pp.aeo_top.ng })));
-            row(ui, "TOT", format!("{} °C", each(&|e| format!("{:.0}", e.tot))), worst(&|e| over(e, e.tot, pp.aeo_mcp.tot, if oei { pp.oei_30s.tot } else { pp.aeo_top.tot }.max(pp.start[3]))));
-            let sw = each(&|e| match (e.switch, e.phase) {
-                (Switch::Off, crate::plane::heli::Phase::Off) => "OFF".to_string(),
-                (_, ph) => format!("{} {:?}", e.switch.label(), ph).to_uppercase(),
-            });
-            row(ui, "ENG", sw, if w.eng_out { amber } else { TEXT });
-            let a = &h.afcs;
-            let mut modes = vec![if a.sas { "SAS ATT" } else { "SAS OFF" }];
-            if a.upper.hdg.is_some() {
-                modes.push("HDG");
-            }
-            if a.upper.alt.is_some() {
-                modes.push("ALT");
-            }
-            if a.upper.vs.is_some() {
-                modes.push("VS");
-            }
-            if a.upper.ias.is_some() {
-                modes.push("IAS");
-            }
-            row(ui, "AFCS", modes.join(" "), if a.sas { TEXT } else { amber });
-            if h.rotor_brake {
-                row(ui, "ROTOR BRAKE", "ON".into(), amber);
-            }
-        });
     }
 }
 
