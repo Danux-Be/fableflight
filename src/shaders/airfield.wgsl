@@ -258,3 +258,17 @@ struct GOut { @location(0) c: vec4f, @location(1) n: vec4f, @location(2) amb: f3
   }
   return GOut(vec4f(shade(in.P, N, albedo) + l.sun * spec + extra, a), vec4f(0.0), 0.0);
 }
+
+// Pavement out of the grass map (grass.rs), from above: runways, taxiways,
+// aprons and the paint on them (the height there is left as the terrain gave it).
+@group(2) @binding(0) var<uniform> CS: Cascade;
+struct GrassTop { @builtin(position) clip: vec4f, @location(0) q: vec4f, @location(1) @interpolate(flat) kind: u32 };
+@vertex fn vs_top(@location(0) pos: vec3f, @location(1) q: vec4f, @location(2) r: vec4f, @location(3) kind: f32, @location(4) loc: vec2f) -> GrassTop {
+  return GrassTop(CS.vp * vec4f(pos + T.offset.xyz, 1.0), q, u32(kind + 0.5));
+}
+struct GrassCut { @location(0) h: f32, @location(1) c: vec4f };
+@fragment fn fs_grass_cut(in: GrassTop) -> GrassCut {
+  // (runways and taxiways are ribbons a little wider than the pavement; aprons are all pavement)
+  if (in.kind <= 1u && abs(in.q.x) > in.q.z + 0.5) { discard; }
+  return GrassCut(0.0, vec4f(0.0));
+}

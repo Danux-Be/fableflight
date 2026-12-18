@@ -6,6 +6,8 @@ use glam::Mat4;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
+mod grass_gpu;
+
 pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Distance (km) to the clouds a texel sees (reprojects the cloud history) and to the
@@ -81,6 +83,10 @@ pub const SHORE_WIDE_SLOT: usize = CASCADES + 3;
 /// Slot of the cockpit's own shadow map (the top-right quarter of the
 /// aircraft's layer, drawn from the seat: Globals `pit_vp`).
 pub const PIT_SLOT: usize = CASCADES + 4;
+/// Slot of the grass map's projection (grass.rs), set by the renderer.
+pub const GRASS_SLOT: usize = CASCADES + 5;
+/// Matrices in the cascade uniform: the shadow cascades and the slots above.
+pub const CASC_SLOTS: usize = CASCADES + 6;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -1281,7 +1287,7 @@ pub struct Frame<'a> {
     /// trees (for their leaf cards) and undergrowth near the camera, relative to their tiles
     pub near: Vec<TreeInst>,
     /// shadow cascades, the aircraft's shadow, the 3D tiles' coverage mask
-    pub casc_vp: [[[f32; 4]; 4]; CASCADES + 5],
+    pub casc_vp: [[[f32; 4]; 4]; CASC_SLOTS],
     /// bit per cascade kept from an earlier frame and not drawn (main.rs
     /// `casc_keep`: the outer two take turns)
     pub casc_skip: u8,
@@ -1291,6 +1297,8 @@ pub struct Frame<'a> {
     pub shore: Option<crate::shore::Step>,
     pub shore_c: [f32; 3],
     pub shore_tiles: Vec<(&'a TileGpu, [f32; 12])>,
+    /// the grass about the camera (grass.rs), None where there is none to draw
+    pub grass: Option<crate::grass::Frame>,
     pub psim: PSim,
     pub sim_steps: bool,
     /// the crash's fire simulation, while there is one
@@ -1573,6 +1581,8 @@ pub struct Renderer {
     /// cloud raymarch step length relative to High (clouds.wgsl)
     pub cloud_step: f32,
     casc_ub: wgpu::Buffer,
+    /// the grass about the camera (grass.rs)
+    grass: grass_gpu::GrassGpu,
     bg_casc: wgpu::BindGroup,
     bg_tileu: wgpu::BindGroup,
     l_dres: wgpu::BindGroupLayout,
@@ -3689,7 +3699,7 @@ impl Renderer {
 
         // ---- per-draw uniform pools
         let pool = |label: &str, n: u64| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: n * UB_ALIGN, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let (tile_ub, build_ub, obj_ub, casc_ub) = (pool("tiles", MAX_TILES), pool("builds", MAX_BUILDS + 1 + MAX_FIELDS as u64), pool("objs", MAX_OBJS * OBJ_STRIDE / UB_ALIGN), pool("cascades", CASCADES as u64 + 5));
+        let (tile_ub, build_ub, obj_ub, casc_ub) = (pool("tiles", MAX_TILES), pool("builds", MAX_BUILDS + 1 + MAX_FIELDS as u64), pool("objs", MAX_OBJS * OBJ_STRIDE / UB_ALIGN), pool("cascades", CASC_SLOTS as u64));
         let photo_ub = pool("photo tiles", MAX_PHOTO);
         let bg_tileu = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &l_tileu, entries: &[buf_res(0, &build_ub, 48)] });
         let bg_casc = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &l_casc, entries: &[buf_res(0, &casc_ub, 64)] });
@@ -4007,8 +4017,11 @@ impl Renderer {
         #[cfg(not(any(windows, target_os = "linux")))]
         let xr_fmt: Option<wgpu::TextureFormat> = None;
         let vrx = VrExtras::new(d, &pl(&l_post), &m_post, &pl_vr_ui, &m_vr_ui, ui_fmt, xr_fmt);
+        let m_grass = module("grass", include_str!("shaders/grass.wgsl"));
+        let grass = grass_gpu::GrassGpu::new(d, &l0, &l_tile, &l_tileu, &l_casc, &m_terrain, &m_road, &m_field, &m_grass);
 
         Ok(Self {
+            grass,
             ground_mats,
             casc_ub, bg_casc, bg_tileu, l_dres, l_ao, p_gtao, p_ao_blur, p_dres, p_road, p_field, p_lights, dyn_lights, p_vr_hand, vr_orb_vbuf, vr_orb_ibuf, vr_orb_nidx, vr_orb_inst,
             l_vr_ui, s_vr_ui, p_vr_ui_quad, p_vr_beam, p_vr_dot, vr_ov_ub, vr_beam_inst, vr_dot_inst, vr_ui_tex, vr_ui_view, bg_vr_ui, vr_ui_size, vrx,
@@ -5527,7 +5540,14 @@ impl Renderer {
             }
             q.write_buffer(&self.photo_ub, 0, &blob);
         }
-        let mut blob = vec![0u8; (CASCADES + 5) * UB_ALIGN as usize];
+        // The grass about the camera: its patches, and the projection its map is baked with.
+        if !second_eye {
+            self.grass.prepare(q, f.grass.as_ref(), &f.g, !in_xr);
+        }
+        if self.grass.on {
+            f.casc_vp[GRASS_SLOT] = self.grass.vp;
+        }
+        let mut blob = vec![0u8; CASC_SLOTS * UB_ALIGN as usize];
         for (i, m) in f.casc_vp.iter().enumerate() {
             blob[i * 256..i * 256 + 64].copy_from_slice(bytemuck::bytes_of(m));
         }
@@ -6163,6 +6183,47 @@ impl Renderer {
             self.shore.compute(q, &mut enc, step, [f.g.ocean[0], f.g.ocean[1]]);
         }
         mark(&mut enc, "shore.field");
+        // The grass map (grass.rs): the ground about the camera from above,
+        // less its roads and pavement; then the grass's wind and light.
+        if self.grass.on && !second_eye {
+            {
+                let clear = |view| wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } };
+                let mut rp = enc.begin_render_pass(&pass_desc(&[Some(clear(&self.grass.map_h)), Some(clear(&self.grass.map_c))], None));
+                rp.set_bind_group(0, &self.bg0, &[]);
+                rp.set_bind_group(2, &self.bg_casc, &[GRASS_SLOT as u32 * 256]);
+                rp.set_pipeline(&self.grass.p_map);
+                rp.set_index_buffer(self.tile_ibuf.slice(..), wgpu::IndexFormat::Uint16);
+                let reach = (crate::grass::MAP_N as f64 * crate::grass::MAP_TEXEL * 0.75) as f32;
+                for (i, (tile, u)) in f.tiles.iter().take(n_tiles).enumerate() {
+                    if glam::Vec3::new(u[0], u[1], u[2]).length() - tile.radius > reach {
+                        continue;
+                    }
+                    rp.set_bind_group(1, &tile.bind, &[i as u32 * 256]);
+                    rp.set_vertex_buffer(0, tile.vbuf.slice(..));
+                    rp.draw_indexed(0..self.tile_nidx, 0, 0..1);
+                }
+                rp.set_pipeline(&self.grass.p_cut_field);
+                for (i, (fg, _)) in f.fields.iter().take(n_fields).enumerate() {
+                    if fg.n_idx > 0 {
+                        rp.set_bind_group(1, &self.bg_tileu, &[field_slot(i)]);
+                        rp.set_vertex_buffer(0, fg.vbuf.slice(..));
+                        rp.set_index_buffer(fg.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        rp.draw_indexed(0..fg.n_idx, 0, 0..1);
+                    }
+                }
+                rp.set_pipeline(&self.grass.p_cut_road);
+                for (i, dd) in f.details.iter().take(n_builds).enumerate() {
+                    if let (true, Some((vb, ib, n))) = (dd.near, &dd.gpu.road) {
+                        rp.set_bind_group(1, &self.bg_tileu, &[i as u32 * 256]);
+                        rp.set_vertex_buffer(0, vb.slice(..));
+                        rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                        rp.draw_indexed(0..*n, 0, 0..1);
+                    }
+                }
+            }
+            self.grass.simulate(&mut enc, &self.bg0);
+        }
+        mark(&mut enc, "grass.map+wind");
         for c in 0..CASCADES {
             if f.casc_skip & (1 << c) != 0 {
                 continue;
@@ -6395,6 +6456,10 @@ impl Renderer {
                 }
             }
             rmark(&mut rp, "view.roads");
+            self.grass.draw(&mut rp, false);
+            rmark(&mut rp, "view.grass_blades");
+            self.grass.draw(&mut rp, true);
+            rmark(&mut rp, "view.grass_tufts");
         }
         mark(&mut enc, "view.pass_end(msaa_resolve)");
         {

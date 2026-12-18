@@ -262,6 +262,11 @@ impl Graphics {
         let k = self.city_k();
         row(ui, t!("graphics.city_detail"), &help("", t!("graphics.city_reach", 1.3 * k, 550.0 * k)), |ui| levels(ui, &mut self.city, false));
         row(ui, t!("graphics.tree_detail"), &help("", t!("graphics.tree_reach", self.tree_far() / 1000.0, 120.0 * self.tree_imp_k())), |ui| levels(ui, &mut self.trees, false));
+        let grass = match crate::grass::reach(self.grass) {
+            Some((near, far, ..)) => t!("graphics.grass_reach", near, far).to_string(),
+            None => t!("graphics.no_grass").to_string(),
+        };
+        row(ui, t!("graphics.grass"), &help(t!("graphics.grass_hint"), grass), |ui| levels(ui, &mut self.grass, true));
         let (share, far, _) = self.car_density();
         let cars = if share > 0.0 { t!("graphics.traffic_share", share * 100.0, far / 1000.0) } else { t!("graphics.no_cars").to_string() };
         row(ui, t!("graphics.traffic"), &help(t!("graphics.traffic_hint"), cars), |ui| {

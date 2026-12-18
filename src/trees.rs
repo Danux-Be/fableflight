@@ -1067,10 +1067,14 @@ pub fn place(cx: &Ctx, vt: &VecTile, hoods: &Hoods, built: &[u8], roads: &[u8]) 
             let lc = cover[ri];
             // Plants come in drifts rather than an even sprinkle.
             let drift = vnoise(Vec3::new(m.x / 23.0, m.y / 23.0, (tseed % 89) as f32));
+            // Grass among buildings is kept: a park's or a garden's lawn, mown
+            // under its trees, with a shrub bed here and there. Out in open
+            // country rough grass grows up in scrub, in drifts.
+            let kept = if lc == LC_WOOD { 0.0 } else { ((hoods.at(cx, p).cover - 0.02) / 0.1).clamp(0.0, 1.0) };
             let density = match lc {
                 LC_WOOD => if tr < 0.01 && lum(axp, ayp) > 150.0 { 0.05 } else { 0.9 },
-                LC_SCRUB => 0.6,
-                LC_GRASS => 0.03 + tr * 0.7,
+                LC_SCRUB => 0.6 * (1.0 - 0.6 * kept),
+                LC_GRASS => (0.05 + tr * 0.7) * (1.0 - 0.9 * kept),
                 LC_FARM => tr * tr * 0.5,
                 LC_WET => 0.25,
                 LC_BARE | LC_ROCK => 0.0,
@@ -1097,6 +1101,10 @@ pub fn place(cx: &Ctx, vt: &VecTile, hoods: &Hoods, built: &[u8], roads: &[u8]) 
                 w[1] = 0.0;
                 w[2] *= 0.4;
                 w[3] += 0.3;
+            }
+            // (what is kept is planted shrubs: no ferns, saplings, tussocks or deadwood)
+            if kept > 0.5 {
+                w = [1.0, 0.0, 0.0, 0.0, 0.0];
             }
             // Ferns like the damp, shady hollows of the drift pattern.
             w[1] *= 2.0 * (1.0 - drift);

@@ -1911,6 +1911,10 @@ impl Plane {
             1.0
         }
     }
+    /// Thrust (N) the engines gave last step, all of them together (not a rocket's: `thrust_now`).
+    pub fn engine_thrust(&self) -> f64 {
+        self.last_thrust
+    }
     /// Thrust (N) once the engine has settled at this throttle.
     pub fn thrust(&self, throttle: f64, v: f64, h: f64) -> f64 {
         match &self.spec.engine {

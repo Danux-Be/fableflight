@@ -174,6 +174,9 @@ pub struct Graphics {
     pub city: Level,
     /// how far out trees are drawn, and how near they turn into impostors
     pub trees: Level,
+    /// grass close to the ground (grass.rs): how far out blades and tufts
+    /// are drawn and how thick they grow (Off, or Low to Ultra)
+    pub grass: Level,
     /// moving and parked cars (Off, or Low to High; Ultra is High)
     pub cars: Level,
     /// birds in the air (birds.rs; Off, or Low to High; Ultra is High)
@@ -247,7 +250,7 @@ pub const SCALE_MAX: f32 = 2.0;
 impl Graphics {
     /// One of the presets (taa and vsync on).
     pub fn preset(p: Preset) -> Self {
-        let mut g = Graphics { scale: 1.0, shadows: Level::High, clouds: Level::High, cloud_shadows: true, storms: Level::High, contrails: true, gusts: true, terrain: Level::High, scenery: Level::High, city: Level::High, trees: Level::High, cars: Level::High, birds: Level::High, balloons: Level::High, turbines: Level::High, boats: Level::High, trains: Level::High, airlife: Level::High, details: Level::High, power: Level::High, ao: true, water: Level::High, msaa: 4, taa: true, upscaler: Upscaler::Bilinear, vsync: true, fps_cap: 0, dynamic: false, dyn_fps: 0, dynamic_res: false, framegen: false };
+        let mut g = Graphics { scale: 1.0, shadows: Level::High, clouds: Level::High, cloud_shadows: true, storms: Level::High, contrails: true, gusts: true, terrain: Level::High, scenery: Level::High, city: Level::High, trees: Level::High, grass: Level::High, cars: Level::High, birds: Level::High, balloons: Level::High, turbines: Level::High, boats: Level::High, trains: Level::High, airlife: Level::High, details: Level::High, power: Level::High, ao: true, water: Level::High, msaa: 4, taa: true, upscaler: Upscaler::Bilinear, vsync: true, fps_cap: 0, dynamic: false, dyn_fps: 0, dynamic_res: false, framegen: false };
         g.apply(p);
         g
     }
@@ -272,6 +275,7 @@ impl Graphics {
         self.scenery = l;
         self.city = l;
         self.trees = l;
+        self.grass = if very_low { Level::Off } else { l };
         let capped = if l == Level::Ultra { Level::High } else { l };
         self.cars = if very_low { Level::Off } else { capped };
         self.birds = if very_low { Level::Off } else { capped };
@@ -359,6 +363,7 @@ impl Graphics {
         g.scenery = lvl("scenery", g.scenery);
         g.city = lvl("city", g.city);
         g.trees = lvl("trees", g.trees);
+        g.grass = j["grass"].as_str().and_then(Level::parse).unwrap_or(g.grass);
         g.cars = j["cars"].as_str().and_then(Level::parse).map(|l| if l == Level::Ultra { Level::High } else { l }).unwrap_or(g.cars);
         g.birds = j["birds"].as_str().and_then(Level::parse).map(|l| if l == Level::Ultra { Level::High } else { l }).unwrap_or(g.birds);
         g.power = j["power_lines"].as_str().and_then(Level::parse).map(|l| if l == Level::Ultra { Level::High } else { l }).unwrap_or(g.power);
@@ -391,6 +396,7 @@ impl Graphics {
             "scenery": self.scenery.name(),
             "city": self.city.name(),
             "trees": self.trees.name(),
+            "grass": self.grass.name(),
             "cars": self.cars.name(),
             "birds": self.birds.name(),
             "balloons": self.balloons.name(),
