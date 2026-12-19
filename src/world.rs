@@ -629,6 +629,32 @@ impl World {
         self.photo().draws(cam)
     }
 
+    /// The lie of the land round a point (planet frame), m above sea level:
+    /// the mean terrain height under it and on two rings 6 and 18 km out,
+    /// water counting as its surface. The cloud layer stands on it (weather.rs
+    /// `step_ground`). None while less than half of it is loaded.
+    pub fn regional_ground(&self, pos: DVec3) -> Option<f64> {
+        let (lat, lon, _) = geo::pos_to_lla(pos);
+        let (mut sum, mut n, mut tried) = (0.0, 0usize, 0usize);
+        let mut add = |la: f64, lo: f64| {
+            tried += 1;
+            if let Some(g) = self.terrain_ground(la, lo) {
+                sum += g.h;
+                n += 1;
+            }
+        };
+        add(lat, lon);
+        for r in [6_000.0, 18_000.0] {
+            for k in 0..8 {
+                let b = k as f64 * std::f64::consts::FRAC_PI_4;
+                let dlat = r * b.cos() / geo::R;
+                let dlon = r * b.sin() / (geo::R * lat.cos().max(0.05));
+                add(lat + dlat, lon + dlon);
+            }
+        }
+        (n * 2 >= tried).then(|| sum / n as f64)
+    }
+
     /// Height of our own terrain surface (or water surface) at a lat/lon, from
     /// the most detailed tile currently loaded there.
     pub fn terrain_ground(&self, lat: f64, lon: f64) -> Option<Ground> {

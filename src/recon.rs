@@ -464,7 +464,9 @@ impl Game {
         }
         (self.wx.live, self.wx.real_time) = (false, false);
         let w = &p.wx;
-        (self.wx.clouds, self.wx.cloud_base, self.wx.cloud_depth, self.wx.haze) = (w.clouds, site_h as f32 + w.base_agl, w.depth, w.haze);
+        (self.wx.clouds, self.wx.cloud_base, self.wx.cloud_depth, self.wx.haze) = (w.clouds, w.base_agl, w.depth, w.haze);
+        // (the case's cloud base is over its site, wherever the aircraft goes)
+        self.wx.ground_fixed = Some(site_h);
         (self.wx.wind, self.wx.wind_from, self.wx.gusts) = (w.wind, w.wind_from, w.gusts);
         (self.wx.storms, self.wx.alto, self.wx.rain_set) = (w.storms, w.alto, None);
         self.wx.moon_age = p.moon_age;
@@ -497,6 +499,7 @@ impl Game {
     pub(crate) fn leave_case(&mut self) {
         self.recon.flight = None;
         self.recon.rx = None;
+        self.wx.ground_fixed = None;
         if let Some((live, real)) = self.recon.kept.take() {
             (self.wx.live, self.wx.real_time) = (live, real);
         }

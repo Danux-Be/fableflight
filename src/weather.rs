@@ -7,7 +7,8 @@ use glam::{DVec2, DVec3};
 pub struct Weather {
     /// cloud cover, 0..1
     pub clouds: f32,
-    /// cloud layer base and thickness, metres
+    /// cloud layer base, metres above the ground round the aircraft (`ground`),
+    /// and its thickness, metres
     pub cloud_base: f32,
     pub cloud_depth: f32,
     /// how many cumulonimbus storm cells tower out of the layer, 0..1
@@ -93,6 +94,18 @@ pub struct Weather {
     /// how much warmer than the standard atmosphere the day is at sea level
     /// (k), from the real weather's surface temperature; 0 with hand-set weather
     pub isa_dev: f64,
+    /// the ground the cloud layer stands on (m above sea level): the terrain
+    /// round the aircraft, averaged over some tens of km and eased (see
+    /// `step_ground`), so the layer keeps its height over the ground at a
+    /// mountain airfield as on the coast; None until known (sea level)
+    pub ground: Option<f64>,
+    /// a ground height held instead (an accident reconstruction's site)
+    pub ground_fixed: Option<f64>,
+    /// where the ground was last stepped (planet frame): a jump from there is
+    /// a new place, and the layer goes to its ground at once
+    ground_at: Option<DVec3>,
+    /// a jump to a new place waits for its ground to be known
+    ground_snap: bool,
 }
 
 /// What kind of convective cell: a shower (towering cumulus or a small
@@ -241,6 +254,11 @@ const DECK_EDGE: f64 = 10.0;
 const DECK_GONE: f64 = 26.0;
 /// How far below its mean base the rain deck's ragged scud hangs, m.
 pub const DECK_RAG: f32 = 320.0;
+/// How quickly the cloud layer's ground follows the terrain round the
+/// aircraft (time constant, s), and how far a jump must be (m) for it to go
+/// to the new place's ground at once.
+const GROUND_TAU: f64 = 60.0;
+const GROUND_JUMP: f64 = 30_000.0;
 /// Spacing of candidate storm sites, km.
 const STORM_GRID: f64 = 52.0;
 /// Spacing of candidate squall-line sites, km (on stormy days one now and then
@@ -342,7 +360,7 @@ fn sites(q: DVec3, grid: f64, range: f64, mut f: impl FnMut(DVec3, f64, u32)) {
 impl Weather {
     pub fn new(clouds: f32) -> Self {
         // A light west-south-westerly, as the smoke always drifted before there was a slider for it.
-        Self { clouds, cloud_base: 1500.0, cloud_depth: 4500.0, storms: 0.2, alto: 0.25, haze: 1.0, rain: 0.0, rain_set: None, deck: 0.0, deck_at: None, deck_ground: None, deck_place: None, deck_prev: None, deck_fade: 0.0, wind: 4.0, wind_from: 248.0, gusts: 0.15, aloft: Vec::new(), time_rate: 1.0, moon_age: 11.5, cloud_off: DVec3::ZERO, sun: 0.5, thermal_off: DVec3::ZERO, cells: Vec::new(), placed: Vec::new(), live_cells: Vec::new(), radar_cover: None, deck_goal: None, deck_tau: 6.0, live: false, live_station: String::new(), live_raw: String::new(), real_time: false, showers_only: false, qnh: 1013.25, freezing: None, blowing: 0.0, humidity: None, isa_dev: 0.0 }
+        Self { clouds, cloud_base: 1500.0, cloud_depth: 4500.0, storms: 0.2, alto: 0.25, haze: 1.0, rain: 0.0, rain_set: None, deck: 0.0, deck_at: None, deck_ground: None, deck_place: None, deck_prev: None, deck_fade: 0.0, wind: 4.0, wind_from: 248.0, gusts: 0.15, aloft: Vec::new(), time_rate: 1.0, moon_age: 11.5, cloud_off: DVec3::ZERO, sun: 0.5, thermal_off: DVec3::ZERO, cells: Vec::new(), placed: Vec::new(), live_cells: Vec::new(), radar_cover: None, deck_goal: None, deck_tau: 6.0, live: false, live_station: String::new(), live_raw: String::new(), real_time: false, showers_only: false, qnh: 1013.25, freezing: None, blowing: 0.0, humidity: None, isa_dev: 0.0, ground: None, ground_fixed: None, ground_at: None, ground_snap: false }
     }
 
     /// The rain deck's mean base and top, metres above sea level: the heavier
@@ -356,16 +374,43 @@ impl Weather {
         Some((base, base + 1800.0 + 1600.0 * r))
     }
 
-    /// The cloud layer the shaders draw, metres: base (the lowest any cloud
-    /// reaches) and thickness, taking in the rain deck.
+    /// The ground height the cloud layer stands on (m above sea level).
+    pub fn layer_ground(&self) -> f32 {
+        self.ground_fixed.or(self.ground).unwrap_or(0.0) as f32
+    }
+
+    /// The ordinary cloud layer's base (m above sea level): `cloud_base`
+    /// over the ground round the aircraft.
+    pub fn layer_base(&self) -> f32 {
+        self.layer_ground() + self.cloud_base
+    }
+
+    /// Ease the cloud layer's ground towards `regional` (the terrain round
+    /// the aircraft, m above sea level, when known): over a minute or so in
+    /// flight, at once at the start and after a jump to somewhere new.
+    pub fn step_ground(&mut self, dt: f64, pos: DVec3, regional: Option<f64>) {
+        if self.ground_at.is_some_and(|a| a.distance(pos) > GROUND_JUMP) {
+            self.ground_snap = true;
+        }
+        self.ground_at = Some(pos);
+        let Some(g) = regional else { return };
+        self.ground = Some(match self.ground {
+            Some(o) if !self.ground_snap && dt > 0.0 => o + (g - o) * (dt / GROUND_TAU).min(1.0),
+            _ => g,
+        });
+        self.ground_snap = false;
+    }
+
+    /// The cloud layer the shaders draw, metres above sea level: base (the
+    /// lowest any cloud reaches) and thickness, taking in the rain deck.
     pub fn base(&self) -> f32 {
         match self.deck_layer() {
-            Some((b, _)) => self.cloud_base.min(b - DECK_RAG),
-            None => self.cloud_base,
+            Some((b, _)) => self.layer_base().min(b - DECK_RAG),
+            None => self.layer_base(),
         }
     }
     pub fn depth(&self) -> f32 {
-        let top = self.cloud_base + self.cloud_depth;
+        let top = self.layer_base() + self.cloud_depth;
         match self.deck_layer() {
             Some((_, t)) => top.max(t + 100.0) - self.base(),
             None => top - self.base(),
@@ -520,7 +565,7 @@ impl Weather {
         let (Some(c), Some((base, top))) = (self.deck_at, self.deck_layer()) else { return [[0.0; 4]; 4] };
         let (ax, ay) = Self::deck_axes(c);
         let v = |v: DVec3, w: f32| [v.x as f32, v.y as f32, v.z as f32, w];
-        [v(c, self.deck), v(ax, base), v(ay, top), [0.6 + 0.4 * self.deck, (self.cloud_base - self.base()).max(0.0), DECK_RAG, self.deck_radius() as f32]]
+        [v(c, self.deck), v(ax, base), v(ay, top), [0.6 + 0.4 * self.deck, (self.layer_base() - self.base()).max(0.0), DECK_RAG, self.deck_radius() as f32]]
     }
 
     /// Top of the cloud layer including any storm towers, metres.
@@ -1478,6 +1523,36 @@ mod tests {
         step(&mut w, 20.0);
         assert!(w.deck_at.is_some() && w.deck_fade == 1.0 && w.deck_rain(p) > 0.4);
         assert!(w.deck_at.unwrap().distance(at.unwrap()) < 1.0);
+    }
+
+    #[test]
+    fn cloud_layer_stands_on_the_ground_round_the_aircraft() {
+        let mut w = Weather::new(0.5);
+        w.cloud_base = 1500.0;
+        let p = geo::lla_to_pos(46.0f64.to_radians(), 7.5f64.to_radians(), 3000.0);
+        // Unknown ground: over sea level.
+        w.step_ground(0.1, p, None);
+        assert_eq!(w.base(), 1500.0);
+        // The first ground known, at once: a mountain airfield's layer is as
+        // high over its land as the coast's.
+        w.step_ground(0.1, p, Some(2200.0));
+        assert_eq!(w.base(), 3700.0);
+        // Then it eases (no jolt as the land under the aircraft changes).
+        w.step_ground(1.0, p, Some(400.0));
+        assert!(w.base() < 3700.0 && w.base() > 3600.0, "{}", w.base());
+        for _ in 0..600 {
+            w.step_ground(1.0, p, Some(400.0));
+        }
+        assert!((w.base() - 1900.0).abs() < 1.0, "{}", w.base());
+        // A jump somewhere new goes to its ground at once, as soon as it is known.
+        let q = geo::lla_to_pos(46.0f64.to_radians(), 9.0f64.to_radians(), 3000.0);
+        w.step_ground(0.1, q, None);
+        assert!((w.base() - 1900.0).abs() < 1.0);
+        w.step_ground(0.1, q, Some(1800.0));
+        assert_eq!(w.base(), 3300.0);
+        // An accident case holds its site's ground.
+        w.ground_fixed = Some(500.0);
+        assert_eq!(w.base(), 2000.0);
     }
 
     #[test]

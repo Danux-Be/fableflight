@@ -300,6 +300,9 @@ impl Game {
             // The rain on the windows: only under (or in) a cloud that rains, the
             // rain deck the slider sets or a storm cell.
             self.wx.step_deck(dt, self.plane.pos, gh);
+            // The cloud layer keeps its height over the land round the aircraft.
+            let regional = self.world.regional_ground(self.plane.pos);
+            self.wx.step_ground(dt, self.plane.pos, regional);
             self.wx.rain = self.wx.rain_at(self.plane.pos, agl, self.time) as f32;
             self.wx.advance(dt, self.plane.pos);
             plane::set_air(self.wx.qnh, self.wx.isa_dev);
@@ -340,7 +343,7 @@ impl Game {
             };
             glass_rain = self.wx.rain * (1.0 - snow::snow_share(h, fz) as f32);
             // the air as icing goes: in the cloud layer, in rain, and how cold.
-            let (base, top) = (self.wx.cloud_base as f64, (self.wx.cloud_base + self.wx.cloud_depth) as f64);
+            let (base, top) = (self.wx.layer_base() as f64, (self.wx.layer_base() + self.wx.cloud_depth) as f64);
             let layer = smoothstep(base - 120.0, base + 60.0, h) * (1.0 - smoothstep(top - 60.0, top + 120.0, h));
             let wet = (layer * (self.wx.clouds as f64).powf(1.5) + self.wx.rain as f64).min(1.0);
             self.plane.ice_env = icing::Env { oat_c: icing::oat_at(h, fz), wet, humidity: self.wx.humidity.map(f64::from).unwrap_or(0.45 + 0.5 * wet) };
