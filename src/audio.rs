@@ -3,7 +3,9 @@
 //! (`Fighter`); the light singles', the airliners' and the C-130's engines
 //! and cockpits, the rain on the windshield, the flap motor, the touchdown,
 //! the gear locking and the explosions are recordings under the synthesis,
-//! which keeps what has to follow the aircraft exactly (`Beds`).
+//! which keeps what has to follow the aircraft exactly (`Beds`); so are the
+//! thrust reversers, the spoilers' rumble, the cockpit's switches and the
+//! fighters' canopies, which have no synthesised sound at all.
 //!
 //! The aircraft: a four-cylinder engine (each cylinder's exhaust pulse rung
 //! through the pipe's resonances, so it lopes at idle and roars at full
@@ -112,6 +114,9 @@ pub struct Params {
     pub gear_moving: f32,
     pub flaps: f32,
     pub flaps_moving: f32,
+    /// thrust reversers deployed 0..1 (a jet's, on the ground), spoiler panels up 0..1
+    pub reverser: f32,
+    pub spoilers: f32,
     /// speed over the ground with the wheels on it, m/s; wheel brakes on
     pub rolling: f32,
     pub braking: f32,
@@ -178,6 +183,23 @@ pub enum Event {
     Clatter(f32),
     /// the crew alerting system: a new warning (true: the triple chime) or caution (a single one)
     Chime(bool),
+    /// a cockpit control worked by hand (see `Switch`)
+    Switch(Switch),
+    /// the canopy starting to open (true) or to shut
+    Canopy(bool),
+}
+
+/// What kind of cockpit control was worked: each has its own recorded click.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Switch {
+    /// a toggle or rocker switch
+    Toggle,
+    /// a knob or wheel turned a detent
+    Knob,
+    /// a push button
+    Button,
+    /// a lever into its detent: the gear handle, the speedbrake, the parking brake
+    Lever,
 }
 
 #[derive(Default)]
@@ -911,6 +933,12 @@ struct Recordings {
     touch: Clip,
     clunk: Clip,
     boom: Clip,
+    /// a jet's thrust reversers roaring, outside; the spoilers' rumble
+    reverser: Clip,
+    spoilers: Clip,
+    /// the cockpit's controls (in `Switch` order), and the canopy opening and shutting
+    switches: [Clip; 4],
+    canopy: [Clip; 2],
 }
 
 static REC: OnceLock<Recordings> = OnceLock::new();
@@ -942,6 +970,15 @@ fn recordings() -> &'static Recordings {
             touch: Clip::wav(include_bytes!("../assets/audio/touchdown.wav"), false),
             clunk: Clip::wav(include_bytes!("../assets/audio/gear_clunk.wav"), false),
             boom: Clip::wav(include_bytes!("../assets/audio/explosion.wav"), false),
+            reverser: looped(include_bytes!("../assets/audio/reverser_loop.wav")),
+            spoilers: looped(include_bytes!("../assets/audio/spoilers_loop.wav")),
+            switches: [
+                Clip::wav(include_bytes!("../assets/audio/switch_toggle.wav"), false),
+                Clip::wav(include_bytes!("../assets/audio/switch_knob.wav"), false),
+                Clip::wav(include_bytes!("../assets/audio/switch_button.wav"), false),
+                Clip::wav(include_bytes!("../assets/audio/switch_lever.wav"), false),
+            ],
+            canopy: [Clip::wav(include_bytes!("../assets/audio/canopy_open.wav"), false), Clip::wav(include_bytes!("../assets/audio/canopy_close.wav"), false)],
         }
     })
 }
@@ -990,6 +1027,9 @@ struct Beds {
     synth: f32,
     /// how much of the synthesised rain in the cockpit stays under the recording
     rain_synth: f32,
+    /// the reversers' and the spoilers' loops: where each has got to, and their levels outside and in the cockpit
+    drag_pos: [f64; 2],
+    drag: [[f32; 2]; 2],
     shots: Vec<Shot>,
     /// (for tuning the levels in the tests: 1 the synthesis alone, 2 the recordings alone)
     #[cfg(test)]
@@ -1013,6 +1053,13 @@ const BED_KEEP_TPROP: f32 = 0.75;
 const SHOT_TOUCH: f32 = 0.8;
 const SHOT_CLUNK: f32 = 0.4;
 const SHOT_BOOM: f32 = 0.8;
+/// The reversers' loop outside and in the cockpit, at reverse thrust; the
+/// spoilers' rumble outside and in, fully up at speed.
+const BED_REVERSER: [f32; 2] = [0.65, 0.05];
+const BED_SPOILERS: [f32; 2] = [0.06, 0.07];
+/// The cockpit's controls (in `Switch` order) and the canopy, each levelled to a peak of 1.
+const SHOT_SWITCH: [f32; 4] = [0.22, 0.4, 0.14, 0.3];
+const SHOT_CANOPY: f32 = 0.35;
 
 impl Beds {
     fn new() -> Self {
@@ -1025,6 +1072,8 @@ impl Beds {
             pitch: [1.0; 4],
             synth: 1.0,
             rain_synth: 1.0,
+            drag_pos: [23_000.0, 71_000.0],
+            drag: [[0.0; 2]; 2],
             shots: Vec::new(),
             #[cfg(test)]
             solo: 0,
@@ -1116,9 +1165,18 @@ impl Beds {
         self.gain[4] = if p.live > 0.0 { BED_RAIN * rain.sqrt() * (0.7 + 0.3 * smooth(15.0, 90.0, p.airspeed)) * cab } else { 0.0 };
         self.rain_synth = 1.0 - 0.5 * cab * smooth(0.0, 0.05, rain);
         self.gain[5] = BED_FLAPS * p.flaps_moving * (0.15 + 0.85 * cab) * p.live;
+        // The reversers roar as the fans spool up behind them (a jet's only;
+        // a fighter has none); the spoilers rumble with the air over them.
+        let rev = if p.jet > 0.5 && !p.heli.on { p.reverser.clamp(0.0, 1.0) * smooth(0.15, 0.6, p.n1) * run } else { 0.0 };
+        let sp = p.spoilers.clamp(0.0, 1.0) * smooth(12.0, 60.0, p.airspeed) * p.live;
+        self.drag = [
+            [BED_REVERSER[0] * rev * (1.0 - cab), BED_REVERSER[1] * rev * cab],
+            [BED_SPOILERS[0] * sp * (1.0 - cab), BED_SPOILERS[1] * sp * cab],
+        ];
         #[cfg(test)]
         if self.solo == 1 {
             self.gain = [0.0; 6];
+            self.drag = [[0.0; 2]; 2];
             self.rain_synth = 1.0;
         } else if self.solo == 2 {
             self.synth = 0.0;
@@ -1187,6 +1245,17 @@ impl Beds {
                 let (l, r) = clip.at(self.pos[k]);
                 cab[0] += l * self.gain[k];
                 cab[1] += r * self.gain[k];
+            }
+        }
+        for (k, clip) in [&r.reverser, &r.spoilers].into_iter().enumerate() {
+            let [go, gi] = self.drag[k];
+            if go > 1e-5 || gi > 1e-5 {
+                self.drag_pos[k] = (self.drag_pos[k] + clip.step) % clip.len().max(1.0);
+                let (l, r) = clip.at(self.drag_pos[k]);
+                out[0] += l * go;
+                out[1] += r * go;
+                cab[0] += l * gi;
+                cab[1] += r * gi;
             }
         }
         let mut i = 0;
@@ -2222,6 +2291,22 @@ impl Synth {
                     self.push(v);
                 }
             }
+            Event::Switch(k) => {
+                // (the controls are by the pilot's hands: a little either side)
+                let (rate, pn) = (r.range(0.94, 1.06) as f64, r.range(-0.25, 0.25));
+                let clip: fn(&'static Recordings) -> &'static Clip = match k {
+                    Switch::Toggle => |r| &r.switches[0],
+                    Switch::Knob => |r| &r.switches[1],
+                    Switch::Button => |r| &r.switches[2],
+                    Switch::Lever => |r| &r.switches[3],
+                };
+                self.beds.shot(clip, SHOT_SWITCH[k as usize], pn, rate, ShotBus::Struct);
+            }
+            Event::Canopy(open) => {
+                let rate = r.range(0.97, 1.03) as f64;
+                let clip: fn(&'static Recordings) -> &'static Clip = if open { |r| &r.canopy[0] } else { |r| &r.canopy[1] };
+                self.beds.shot(clip, SHOT_CANOPY, 0.0, rate, ShotBus::Struct);
+            }
             Event::Chime(warning) => {
                 // The crew alerting system: three gongs for a warning, one chime for a caution.
                 let n = if warning { 3 } else { 1 };
@@ -3136,6 +3221,28 @@ mod tests {
         println!("rain in        synth {:.4}  rec {:.4}", rms(&render_solo(rain, &[], 1.5, 1)), rms(&render_solo(rain, &[], 1.5, 2)));
         let flaps = Params { flaps_moving: 1.0, cabin: 1.0, live: 1.0, master: 1.0, ..Default::default() };
         println!("flaps in       synth {:.4}  rec {:.4}", rms(&render_solo(flaps, &[], 1.5, 1)), rms(&render_solo(flaps, &[], 1.5, 2)));
+        // The reversers and the spoilers have nothing synthesised under them:
+        // set against the engines they come with.
+        for cabin in [0.0, 1.0] {
+            let rolling = Params { airspeed: 25.0, rolling: 55.0, gear: 1.0, cabin, ..jet(0.7, 0.05) };
+            let (eng, rev) = (rms(&render_solo(rolling, &[], 1.5, 0)), rms(&render_solo(Params { reverser: 1.0, ..rolling }, &[], 1.5, 0)));
+            println!("reversers {}  engines alone {eng:.4}  with the reversers {rev:.4} ({:+.1} dB)", if cabin > 0.5 { "in " } else { "out" }, db(rev, eng));
+            assert!(rev > eng * 1.1, "the reversers add nothing");
+            let fast = Params { airspeed: 90.0, cabin, ..jet(0.4, 0.1) };
+            let (eng, sp) = (rms(&render_solo(fast, &[], 1.5, 0)), rms(&render_solo(Params { spoilers: 1.0, ..fast }, &[], 1.5, 0)));
+            println!("spoilers  {}  without {eng:.4}  with {sp:.4} ({:+.1} dB)", if cabin > 0.5 { "in " } else { "out" }, db(sp, eng));
+            // (outside, the wind over the airframe all but covers them)
+            assert!(cabin < 0.5 || sp > eng * 1.05, "the spoilers add nothing in the cockpit");
+        }
+        // The cockpit's controls and the canopy, each against the gear's clunk.
+        let cockpit = Params { live: 1.0, master: 1.0, health: 1.0, dist: 16.0, cabin: 1.0, ..Default::default() };
+        let pk = |x: Vec<[f32; 2]>| x.iter().fold(0.0f32, |m, s| m.max(s[0].abs()).max(s[1].abs()));
+        let clunk = pk(render_solo(cockpit, &[Event::Clunk(1.0)], 1.0, 2));
+        for (name, e) in [("toggle", Event::Switch(Switch::Toggle)), ("knob", Event::Switch(Switch::Knob)), ("button", Event::Switch(Switch::Button)), ("lever", Event::Switch(Switch::Lever)), ("canopy open", Event::Canopy(true)), ("canopy shut", Event::Canopy(false))] {
+            let x = pk(render_solo(cockpit, &[e], 3.0, 2));
+            println!("{name:14} peak {x:.3} ({:+.1} dB against the gear's clunk)", db(x, clunk));
+            assert!(x > 1e-3 && x < clunk * 2.0, "{name}: {x}");
+        }
     }
 
     #[test]
@@ -3159,6 +3266,12 @@ mod tests {
             ("too low", Params { warn: Warn { too_low: true, ..Default::default() }, cabin: 1.0, ..f }, vec![], 2.0),
             ("stall buffet + horn", Params { airspeed: 28.0, buffet: 0.8, rpm: 1500.0, power: 0.3, cabin: 1.0, warn: Warn { stall: 0.9, ..Default::default() }, ..f }, vec![], 3.0),
             ("flaps running, cockpit", Params { flaps_moving: 1.0, cabin: 1.0, ..f }, vec![], 3.0),
+            ("cockpit switch: toggle", Params { cabin: 1.0, ..f }, vec![Event::Switch(Switch::Toggle)], 0.6),
+            ("cockpit switch: knob", Params { cabin: 1.0, ..f }, vec![Event::Switch(Switch::Knob)], 0.4),
+            ("cockpit switch: button", Params { cabin: 1.0, ..f }, vec![Event::Switch(Switch::Button)], 0.5),
+            ("cockpit switch: lever", Params { cabin: 1.0, ..f }, vec![Event::Switch(Switch::Lever)], 1.0),
+            ("cockpit canopy opening", Params { cabin: 1.0, ..f }, vec![Event::Canopy(true)], 3.2),
+            ("cockpit canopy shutting", Params { cabin: 1.0, ..f }, vec![Event::Canopy(false)], 3.2),
             ("gear down + clunk", Params { gear: 0.6, gear_moving: 1.0, cabin: 1.0, ..f }, vec![Event::Clunk(1.0)], 2.0),
             ("touchdown", Params { rpm: 900.0, power: 0.1, throttle: 0.0, airspeed: 30.0, rolling: 30.0, gear: 1.0, ..f }, vec![Event::Touch(2.0)], 2.5),
             ("structural failure", Params { cabin: 1.0, ..f }, vec![Event::Snap(1.0)], 2.0),
@@ -3180,6 +3293,9 @@ mod tests {
             ("airliner idling, outside", Params { jet: 1.0, four: 0.0, n1: 0.22, rpm: 790.0, power: 0.03, throttle: 0.0, airspeed: 0.0, dist: 60.0, vne: 85.0, ..f }, vec![], 4.0),
             ("airliner take-off power, outside", Params { jet: 1.0, four: 0.0, n1: 0.95, rpm: 3420.0, power: 1.0, throttle: 1.0, airspeed: 20.0, dist: 60.0, vne: 85.0, ..f }, vec![], 5.0),
             ("airliner climbing, flight deck", Params { jet: 1.0, four: 0.0, n1: 0.9, rpm: 3240.0, power: 0.85, throttle: 0.85, airspeed: 60.0, cabin: 1.0, vne: 85.0, ..f }, vec![], 5.0),
+            ("airliner reversers on the rollout, outside", Params { jet: 1.0, four: 0.0, n1: 0.7, rpm: 2520.0, power: 0.05, throttle: 0.0, airspeed: 25.0, rolling: 55.0, gear: 1.0, reverser: 1.0, dist: 60.0, vne: 85.0, ..f }, vec![], 4.0),
+            ("airliner reversers on the rollout, flight deck", Params { jet: 1.0, four: 0.0, n1: 0.7, rpm: 2520.0, power: 0.05, throttle: 0.0, airspeed: 25.0, rolling: 55.0, gear: 1.0, reverser: 1.0, cabin: 1.0, vne: 85.0, ..f }, vec![], 4.0),
+            ("airliner spoilers up, flight deck", Params { jet: 1.0, four: 0.0, n1: 0.4, rpm: 1440.0, power: 0.1, throttle: 0.1, airspeed: 90.0, spoilers: 1.0, cabin: 1.0, vne: 85.0, ..f }, vec![], 4.0),
             ("airliner touchdown, flight deck", Params { jet: 1.0, four: 0.0, n1: 0.3, rpm: 1080.0, power: 0.05, throttle: 0.0, airspeed: 30.0, rolling: 60.0, gear: 1.0, cabin: 1.0, vne: 85.0, ..f }, vec![Event::Touch(1.5)], 3.0),
             ("turboprops at ground idle", Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: 0.72, rpm: 734.4, power: 0.05, throttle: 0.0, airspeed: 0.0, dist: 30.0, ..f }, vec![], 4.0),
             ("turboprops at take-off power", Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: 1.0, rpm: 1020.0, power: 1.0, throttle: 1.0, airspeed: 20.0, dist: 30.0, ..f }, vec![], 5.0),
